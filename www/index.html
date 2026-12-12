@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0B1020">
+<title>OkanE File Manager</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="11" height="14" rx="2.2"/><rect x="9" y="7" width="11" height="14" rx="2.2"/></svg></div>
+    <div class="brand-t"><b>OkanE</b><span>File Manager</span></div>
+  </div>
+  <div id="topActions" class="top-actions"></div>
+</header>
+<div id="banner"></div>
+<main id="view"></main>
+<div id="selbar" class="selbar"></div>
+<nav class="tabs" id="tabs">
+  <button data-tab="dups"><i data-ic="copy"></i><span>İkizler</span></button>
+  <button data-tab="files"><i data-ic="folder"></i><span>Dosyalar</span></button>
+  <button data-tab="trash"><i data-ic="trash"></i><span>Çöp Kutusu</span></button>
+  <button data-tab="settings"><i data-ic="sliders"></i><span>Ayarlar</span></button>
+</nav>
+<div id="modal"></div>
+<div id="toast"></div>
+<script>if (!window.Native) document.write('<script src="mock.js"><\/script>');</script>
+<script src="app.js"></script>
+</body>
+</html>
