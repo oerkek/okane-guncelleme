@@ -1,0 +1,47 @@
+name: Arayüz güncellemesini yayınla
+
+on:
+  push:
+    branches: [main]
+    paths: ['www/**', 'NOTES.txt', 'apk.json', '.github/workflows/publish.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Paketi imzala
+        env:
+          UPDATE_PRIVATE_KEY: ${{ secrets.UPDATE_PRIVATE_KEY }}
+        run: |
+          if [ -z "$UPDATE_PRIVATE_KEY" ]; then echo "UPDATE_PRIVATE_KEY gizli anahtarı eksik"; exit 1; fi
+          printf '%s\n' "$UPDATE_PRIVATE_KEY" > /tmp/key.pem
+          VERSION=$((100 + ${{ github.run_number }}))
+          NOTES="$(cat NOTES.txt 2>/dev/null || true)"
+          node tools/sign-update.mjs www site "$VERSION" /tmp/key.pem "$NOTES" "$(cat MIN_NATIVE 2>/dev/null || echo 1)"
+          rm -f /tmp/key.pem
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
