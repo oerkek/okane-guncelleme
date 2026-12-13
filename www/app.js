@@ -131,6 +131,7 @@ const S = {
   },
   files: { path: null, data: null, sel: new Set(), sort: 'name', desc: false, hidden: false, loading: false },
   clean: 'dups',
+  types: { status: 'idle', opts: { roots: null, hidden: false }, progress: null, result: null, cat: null, sort: 'size', desc: true, grid: true, sel: new Set(), shown: 60 },
   empty: { status: 'idle', opts: { roots: null, hidden: false, ignoreJunk: true }, progress: null, result: null, sel: new Set() },
   trash: { data: null, sel: new Set() },
   lastDest: null,
@@ -172,12 +173,14 @@ function render() {
   renderSelbar();
   renderBanner();
   observeMore();
+  observeTypesMore();
 }
 
 function renderTopActions() {
   let h = '';
-  if (S.perm && S.tab === 'dups' && S.clean === 'empty' && S.empty.status === 'done') h = `<button class="icon-btn" data-act="emptyRescan">${ic('refresh')}</button>`;
-  else if (S.perm && S.tab === 'dups' && S.scan.status === 'done') h = `<button class="icon-btn" data-act="rescan" title="Yeniden tara">${ic('refresh')}</button>`;
+  if (S.perm && S.tab === 'dups' && S.clean === 'types' && S.types.status === 'done') h = `<button class="icon-btn" data-act="tRescan">${ic('refresh')}</button>`;
+  else if (S.perm && S.tab === 'dups' && S.clean === 'empty' && S.empty.status === 'done') h = `<button class="icon-btn" data-act="emptyRescan">${ic('refresh')}</button>`;
+  else if (S.perm && S.tab === 'dups' && S.clean === 'dups' && S.scan.status === 'done') h = `<button class="icon-btn" data-act="rescan" title="Yeniden tara">${ic('refresh')}</button>`;
   if (S.perm && S.tab === 'files') h = `<button class="icon-btn" data-act="newFolder">${ic('plus')}</button><button class="icon-btn" data-act="refreshDir">${ic('refresh')}</button>`;
   if (S.perm && S.tab === 'trash') h = `<button class="icon-btn" data-act="refreshTrash">${ic('refresh')}</button>`;
   $('#topActions').innerHTML = h;
@@ -204,12 +207,13 @@ function permView() {
 
 // ------------------------------------------------------------------ duplicates tab
 function cleanSeg() {
-  return `<div class="seg"><button class="${S.clean === 'dups' ? 'on' : ''}" data-act="seg" data-v="dups">${ic('copy')}İkiz dosyalar</button>
-    <button class="${S.clean === 'empty' ? 'on' : ''}" data-act="seg" data-v="empty">${ic('folder')}Boş klasörler</button></div>`;
+  const b = (v, i, l) => `<button class="${S.clean === v ? 'on' : ''}" data-act="seg" data-v="${v}">${ic(i)}${l}</button>`;
+  return `<div class="seg">${b('dups', 'copy', 'İkizler')}${b('types', 'image', 'Dosya türleri')}${b('empty', 'folder', 'Boş klasör')}</div>`;
 }
 
 function dupsView() {
   if (S.clean === 'empty') return cleanSeg() + emptyView();
+  if (S.clean === 'types') return cleanSeg() + typesView();
   return cleanSeg() + dupsInner();
 }
 
@@ -426,10 +430,20 @@ function smartSelect(mode) {
 
 /** Removes/updates files in scan results after an operation. */
 function applyToResults(removed, renamed) {
-  const r = S.scan.result;
-  if (!r) return;
   const rm = new Set(removed || []);
   const rn = renamed || {};
+  const T = S.types.result;
+  if (T) {
+    T.files = T.files.filter(f => !rm.has(f.path)).map(f => {
+      const to = rn[f.path];
+      if (!to) return f;
+      S.types.sel.delete(f.path);
+      return Object.assign({}, f, { path: to, name: baseOf(to), parent: dirOf(to) });
+    });
+    rm.forEach(p => S.types.sel.delete(p));
+  }
+  const r = S.scan.result;
+  if (!r) return;
   r.groups.forEach(g => g.files.forEach(f => { if (rm.has(f.path)) r.cleaned = (r.cleaned || 0) + f.size; }));
   r.groups = r.groups.map(g => {
     g.files = g.files.filter(f => !rm.has(f.path)).map(f => {
@@ -609,6 +623,7 @@ on('updateChecked', r => { if (r.ok && (r.updated || r.apk)) { S.update = r; ren
 
 // ------------------------------------------------------------------ selection bar
 function currentSel() {
+  if (S.tab === 'dups' && S.clean === 'types') return S.types.status === 'done' && S.types.cat ? { kind: 'types', set: S.types.sel } : null;
   if (S.tab === 'dups' && S.clean === 'empty') return S.empty.status === 'done' ? { kind: 'empty', set: S.empty.sel } : null;
   if (S.tab === 'dups' && S.scan.status === 'done' && S.scan.result) return { kind: 'dups', set: S.scan.sel };
   if (S.tab === 'files') return { kind: 'files', set: S.files.sel };
@@ -624,6 +639,7 @@ function selSize(c) {
   }
   if (c.kind === 'files') return sortedItems().filter(x => c.set.has(x.path)).reduce((s, x) => s + x.size, 0);
   if (c.kind === 'trash') return (S.trash.data.items || []).filter(x => c.set.has(x.id)).reduce((s, x) => s + x.size, 0);
+  if (c.kind === 'types') return S.types.result.files.filter(x => c.set.has(x.path)).reduce((s, x) => s + x.size, 0);
   return 0;
 }
 
@@ -734,6 +750,7 @@ function sizeOfPaths(paths) {
   const add = (p, n) => { if (set.has(p) && !seen.has(p)) { seen.add(p); s += n || 0; } };
   if (S.scan.result) S.scan.result.groups.forEach(g => g.files.forEach(f => add(f.path, f.size)));
   if (S.files.data) S.files.data.items.forEach(x => add(x.path, x.size));
+  if (S.types.result) S.types.result.files.forEach(x => add(x.path, x.size));
   return s;
 }
 
@@ -917,6 +934,43 @@ document.addEventListener('click', async e => {
       refreshGroup(+el.dataset.g); renderSelbar(); break;
     }
     case 'seg': S.clean = el.dataset.v; render(); $('#view').scrollTop = 0; break;
+    // file types
+    case 'tRoot': {
+      const p = S.roots[+el.dataset.i].path, o = S.types.opts;
+      const cur = new Set(o.roots || S.roots.map(r => r.path));
+      cur.has(p) ? cur.delete(p) : cur.add(p);
+      o.roots = [...cur]; render(); break;
+    }
+    case 'tHidden': S.types.opts.hidden = !S.types.opts.hidden; render(); break;
+    case 'tStart': startTypesScan(); break;
+    case 'tCancel': typesCancelled = true; break;
+    case 'tRescan': S.types.status = 'idle'; S.types.result = null; S.types.cat = null; S.types.sel.clear(); render(); break;
+    case 'tCat': S.types.cat = el.dataset.v; S.types.shown = 60; S.types.sel.clear(); render(); $('#view').scrollTop = 0; break;
+    case 'tBack': S.types.cat = null; S.types.sel.clear(); render(); break;
+    case 'tGrid': S.types.grid = !S.types.grid; render(); break;
+    case 'tSort': {
+      const T = S.types, k = el.dataset.v;
+      if (T.sort === k) T.desc = !T.desc; else { T.sort = k; T.desc = k !== 'name'; }
+      T.shown = 60; render(); $('#view').scrollTop = 0; break;
+    }
+    case 'tTog': {
+      if (e.target.closest('.more') || (e.target.closest('[data-act="tView"]') && el.dataset.act !== 'tTog')) break;
+      const f = typesSorted()[+el.dataset.i];
+      if (!f) break;
+      const T = S.types;
+      T.sel.has(f.path) ? T.sel.delete(f.path) : T.sel.add(f.path);
+      (el.classList.contains('tile-chk') ? el.parentElement : el).classList.toggle('sel');
+      renderSelbar(); break;
+    }
+    case 'tView': {
+      const list = typesSorted();
+      openViewer(list, +el.dataset.i, { type: 'types' }); break;
+    }
+    case 'tMenu': {
+      const f = typesSorted()[+el.dataset.i];
+      if (f) fileActions(f.path, f.name, { showFolder: true, apk: f.cat === 'apk', size: f.size, modified: f.modified });
+      break;
+    }
     case 'viewDup': {
       const g = sc.result.groups[+el.dataset.g];
       openViewer(g.files, +el.dataset.f, { type: 'dups', g: +el.dataset.g });
@@ -1144,6 +1198,7 @@ $('#tabs').addEventListener('click', e => {
 window.onNativeBack = () => {
   if (modalOpen()) { closeModal(); return true; }
   if (V.open) { closeViewer(); return true; }
+  if (S.tab === 'dups' && S.clean === 'types' && S.types.cat && !S.types.sel.size) { S.types.cat = null; render(); return true; }
   const c = currentSel();
   if (c && c.set.size) { c.set.clear(); render(); return true; }
   if (S.tab === 'files' && S.files.data && S.files.data.parent) { openDir(S.files.data.parent); return true; }
@@ -1160,6 +1215,158 @@ on('resume', () => {
     render();
   }
 });
+
+// ------------------------------------------------------------------ file types (all files by category)
+const TYPE_ORDER = ['image', 'video', 'audio', 'doc', 'apk', 'archive', 'other'];
+const TYPE_LABEL = { image: 'Fotoğraflar', video: 'Videolar', audio: 'Müzik ve ses', doc: 'Belgeler', apk: 'APK dosyaları', archive: 'Arşivler', other: 'Diğer dosyalar' };
+const TYPE_COLOR = { image: '#60A5FA', video: '#F472B6', audio: '#FBBF24', doc: '#34D399', apk: '#A3E635', archive: '#C084FC', other: '#94A3B8' };
+let typesCancelled = false;
+
+/** Walks the chosen storages with several listDir calls in flight and collects every file. */
+async function scanAllFiles(opts, onProg) {
+  const files = [];
+  const queue = [];
+  let dirs = 0, last = 0, cur = '';
+  for (const root of opts.roots) queue.push(root);
+  const skip = new Set(opts.roots.flatMap(r => [r + '/Android/data', r + '/Android/obb']));
+  async function worker() {
+    while (queue.length && !typesCancelled) {
+      const p = queue.pop();
+      cur = p;
+      const d = await call('listDir', p);
+      dirs++;
+      for (const x of (d.items || [])) {
+        if (!opts.hidden && x.name.startsWith('.')) continue;
+        if (x.dir) { if (!skip.has(x.path)) queue.push(x.path); continue; }
+        files.push({ path: x.path, name: x.name, parent: p, size: x.size, modified: x.modified, cat: catOf(x.name) });
+      }
+      const now = Date.now();
+      if (now - last > 200) { last = now; onProg({ dirs, files: files.length, current: cur }); }
+    }
+  }
+  // queue can be empty while other workers are still listing, so keep restarting until done
+  let active = [];
+  do {
+    active = Array.from({ length: 4 }, worker);
+    await Promise.all(active);
+  } while (queue.length && !typesCancelled);
+  return typesCancelled ? { ok: false, cancelled: true } : { ok: true, files, dirs };
+}
+
+async function startTypesScan() {
+  const T = S.types;
+  const opts = { roots: T.opts.roots || S.roots.map(r => r.path), hidden: T.opts.hidden };
+  T.status = 'running'; T.progress = { dirs: 0, files: 0 }; T.sel.clear(); T.cat = null; typesCancelled = false;
+  render();
+  const r = await scanAllFiles(opts, p => {
+    T.progress = p;
+    if ($('#typesCard')) $('#typesCard').outerHTML = typesScanning();
+  });
+  if (!r.ok) { T.status = T.result ? 'done' : 'idle'; toast('Tarama durduruldu'); render(); return; }
+  T.result = r; T.status = 'done'; T.shown = 60;
+  render(); $('#view').scrollTop = 0;
+  toast(`${fmtNum(r.files.length)} dosya incelendi`);
+}
+
+function typesScanning() {
+  const p = S.types.progress || {};
+  const C = 2 * Math.PI * 64;
+  return `<div class="card hero" id="typesCard">
+    <div class="progress-ring"><svg viewBox="0 0 150 150"><defs><linearGradient id="gr3"><stop offset="0" stop-color="#6D72F6"/><stop offset="1" stop-color="#4F8CFF"/></linearGradient></defs>
+    <circle cx="75" cy="75" r="64" stroke="#26315A" stroke-width="10" fill="none"/><circle class="spin" cx="75" cy="75" r="64" stroke="url(#gr3)" stroke-width="10" fill="none" stroke-dasharray="${C * 0.25} ${C}"/></svg>
+    <div class="t"><div><b>${fmtNum(p.files || 0)}</b><span>dosya bulundu</span></div></div></div>
+    <h2>Dosyalar taranıyor…</h2><p>${fmtNum(p.dirs || 0)} klasör incelendi</p>
+    <div class="cur-path">&lrm;${esc(p.current ? rootLabel(p.current) : '')}</div>
+    <div class="sp"></div><button class="btn danger block" data-act="tCancel">${ic('x')} Durdur</button></div>`;
+}
+
+function typesSorted() {
+  const T = S.types;
+  const k = T.desc ? -1 : 1;
+  const cmp = { size: (a, b) => a.size - b.size, date: (a, b) => a.modified - b.modified, name: (a, b) => a.name.localeCompare(b.name, 'tr', { numeric: true }) }[T.sort];
+  return T.result.files.filter(f => f.cat === T.cat).sort((a, b) => k * cmp(a, b) || a.name.localeCompare(b.name, 'tr'));
+}
+
+function typeItemHtml(f, i, grid) {
+  const sel = S.types.sel.has(f.path);
+  if (grid) return `<div class="tile ${sel ? 'sel' : ''}" data-act="tView" data-i="${i}">
+      <img loading="lazy" src="/__thumb?p=${encodeURIComponent(f.path)}" onerror="this.remove()">
+      <span class="tile-ic">${ic(CAT_ICON[f.cat])}</span>
+      <span class="tile-size">${fmtSize(f.size)}</span>
+      <span class="chk tile-chk" data-act="tTog" data-i="${i}">${ic('check')}</span></div>`;
+  return `<div class="frow ${sel ? 'sel' : ''}" data-act="tTog" data-i="${i}">
+      <span class="chk">${ic('check')}</span>
+      <div data-act="tView" data-i="${i}" class="tap-view">${thumbHtml(f.path, f.name, true)}</div>
+      <div class="grow"><div class="fname ell">${esc(f.name)}</div><div class="fpath ell">${esc(rootLabel(f.parent))}</div>
+      <div class="fsub"><b style="color:var(--text)">${fmtSize(f.size)}</b> · ${fmtDate(f.modified)}</div></div>
+      <button class="more" data-act="tMenu" data-i="${i}">${ic('more')}</button></div>`;
+}
+
+function typesView() {
+  const T = S.types, o = T.opts;
+  if (T.status === 'running') return typesScanning();
+  if (T.status === 'done' && T.result) {
+    const files = T.result.files;
+    if (!T.cat) {
+      const st = {};
+      TYPE_ORDER.forEach(c => { st[c] = { n: 0, size: 0 }; });
+      let total = 0;
+      files.forEach(f => { st[f.cat].n++; st[f.cat].size += f.size; total += f.size; });
+      const cards = TYPE_ORDER.filter(c => st[c].n).map(c => `<button class="tcard" data-act="tCat" data-v="${c}">
+          <div class="thumb c-${c}">${ic(CAT_ICON[c])}</div>
+          <div class="grow" style="text-align:left;min-width:0"><b>${TYPE_LABEL[c]}</b>
+          <div class="small muted">${fmtNum(st[c].n)} dosya</div>
+          <div class="bar" style="margin-top:7px"><div style="width:${total ? Math.max(2, Math.round(st[c].size / total * 100)) : 0}%;background:${TYPE_COLOR[c]}"></div></div></div>
+          <div class="tsize">${fmtSize(st[c].size)}</div>${ic('chev')}</button>`).join('');
+      return `<div class="card hero" style="padding:18px 14px 14px">
+          <div class="muted small">Toplam</div><div class="wasted">${fmtSize(total)}</div>
+          <p>${fmtNum(files.length)} dosya · ${fmtNum(T.result.dirs)} klasör. Bir türe dokunun, dosyalar boyuta göre sıralansın.</p></div>
+        <div class="tcards">${cards}</div>`;
+    }
+    const list = typesSorted();
+    const grid = T.grid && (T.cat === 'image' || T.cat === 'video');
+    const size = list.reduce((s, f) => s + f.size, 0);
+    const chip = (k, l) => `<button class="chip ${T.sort === k ? 'on' : ''}" data-act="tSort" data-v="${k}">${l}${T.sort === k ? ic(T.desc ? 'down' : 'up') : ''}</button>`;
+    const items = list.slice(0, T.shown).map((f, i) => typeItemHtml(f, i, grid)).join('');
+    return `<div class="row" style="margin-bottom:10px">
+        <button class="chip" data-act="tBack">${ic('left')}Tüm türler</button>
+        <div class="grow" style="text-align:right"><b>${TYPE_LABEL[T.cat]}</b><div class="small muted">${fmtNum(list.length)} dosya · ${fmtSize(size)}</div></div></div>
+      <div class="toolbar">${chip('size', 'Boyut')}${chip('date', 'Tarih')}${chip('name', 'Ad')}<span class="grow"></span>
+        ${T.cat === 'image' || T.cat === 'video' ? `<button class="chip" data-act="tGrid">${ic(T.grid ? 'sort' : 'image')}${T.grid ? 'Liste' : 'Izgara'}</button>` : ''}</div>
+      ${list.length ? `<div id="tItems" class="${grid ? 'tgrid' : 'files-list'}">${items}</div>` : `<div class="empty">${ic('file')}<div>Bu türde dosya kalmadı</div></div>`}
+      ${list.length > T.shown ? `<div class="load-more" id="tMore">${fmtNum(list.length - T.shown)} dosya daha yükleniyor…</div>` : ''}`;
+  }
+  const sel = o.roots || S.roots.map(r => r.path);
+  const roots = S.roots.map((r, i) => {
+    const on = sel.includes(r.path);
+    return `<div class="root-opt ${on ? 'on' : ''}" data-act="tRoot" data-i="${i}">
+      <span class="chk ${on ? 'on' : ''}" style="${on ? 'background:var(--acc);border-color:var(--acc)' : ''}">${ic('check')}</span><b class="grow">${esc(r.name)}</b></div>`;
+  }).join('');
+  return `<div class="card hero"><div class="big-ic">${ic('image')}</div><h2>Dosyaları türlerine ayır</h2>
+      <p>Tüm dosyaları tarar; fotoğrafları, videoları, müzikleri ve diğerlerini ayrı ayrı, boyuta göre sıralı gösterir. Yer kaplayanları kolayca bulursunuz.</p></div>
+    <div class="card"><h3>Nerede aransın?</h3>${roots}
+      <div class="sp"></div>
+      <div class="switch" data-act="tHidden"><div><div>Gizli dosyaları da tara</div><div class="small muted">Adı nokta ile başlayan klasör ve dosyalar</div></div><div class="tg ${o.hidden ? 'on' : ''}"></div></div>
+      <div class="sp"></div>
+      <button class="btn primary block" data-act="tStart" ${sel.length ? '' : 'disabled'}>${ic('search')} Taramayı başlat</button></div>`;
+}
+
+let _tio;
+function observeTypesMore() {
+  if (_tio) _tio.disconnect();
+  const lm = $('#tMore');
+  if (!lm || !('IntersectionObserver' in window)) return;
+  _tio = new IntersectionObserver(es => {
+    if (!es.some(e => e.isIntersecting)) return;
+    const T = S.types, list = typesSorted();
+    const grid = T.grid && (T.cat === 'image' || T.cat === 'video');
+    const more = list.slice(T.shown, T.shown + 60).map((f, j) => typeItemHtml(f, T.shown + j, grid)).join('');
+    T.shown += 60;
+    $('#tItems').insertAdjacentHTML('beforeend', more);
+    if (list.length <= T.shown) { lm.remove(); _tio.disconnect(); } else lm.textContent = `${fmtNum(list.length - T.shown)} dosya daha yükleniyor…`;
+  }, { root: $('#view'), rootMargin: '800px' });
+  _tio.observe(lm);
+}
 
 // ------------------------------------------------------------------ empty folders
 const STD_DIRS = new Set(['alarms', 'audiobooks', 'dcim', 'documents', 'download', 'movies', 'music', 'notifications', 'pictures', 'podcasts', 'recordings', 'ringtones']);
@@ -1291,7 +1498,7 @@ function closeViewer() {
   const el = $('#viewer');
   el.querySelectorAll('video,audio').forEach(m => { try { m.pause(); } catch (e) {} });
   el.innerHTML = '';
-  if (V.ctx && V.ctx.type === 'dups') render();
+  if (V.ctx && (V.ctx.type === 'dups' || V.ctx.type === 'types')) render();
 }
 function viewerGo(d) {
   const n = V.i + d;
