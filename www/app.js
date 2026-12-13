@@ -56,6 +56,8 @@ const IC = {
   up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
   keep: '<path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/>',
+  usb: '<path d="M9 2h6v6H9zM7 8h10v8a5 5 0 0 1-10 0z"/><path d="M10.5 4.5h.01M13.5 4.5h.01M12 13v4"/>',
+  sd: '<path d="M7 3h7l4 4v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M10 3v4M13 3v4"/>',
   cloud: '<path d="M7 18a5 5 0 1 1 .9-9.9A6 6 0 0 1 19.5 10 4 4 0 0 1 18 18z"/><path d="M12 11v6m-2.5-2.5L12 17l2.5-2.5"/>',
 };
 const ic = (n, cls = '') => `<svg viewBox="0 0 24 24" class="${cls}">${IC[n] || ''}</svg>`;
@@ -542,7 +544,7 @@ function filesView() {
   if (!f.data) return `<div class="empty">${ic('folder')}<div>Yükleniyor…</div></div>`;
   const root = S.roots.find(r => f.path === r.path || f.path.startsWith(r.path + '/')) || S.roots[0];
   const rootSw = S.roots.length > 1 ? `<div class="chips scroll" style="margin-bottom:8px">${S.roots.map((r, i) =>
-    `<button class="chip ${root === r ? 'on' : ''}" data-act="goRoot" data-i="${i}">${ic('drive')}${esc(r.name)}</button>`).join('')}</div>` : '';
+    `<button class="chip ${root === r ? 'on' : ''}" data-act="goRoot" data-i="${i}">${ic(rootIcon(r))}${esc(r.name)}</button>`).join('')}</div>` : '';
   const parts = [];
   if (root) {
     parts.push([root.name, root.path]);
@@ -626,7 +628,7 @@ function settingsView() {
   const days = [7, 15, 30, 60, 90].map(n => `<button class="chip ${i.trashDays === n ? 'on' : ''}" data-act="trashDays" data-v="${n}">${n} gün</button>`).join('');
   const roots = S.roots.map(r => {
     const used = r.total - r.free;
-    return `<div style="margin:6px 0 12px"><div class="row small"><b class="grow">${esc(r.name)}</b><span class="muted">${fmtSize(used)} / ${fmtSize(r.total)}</span></div>
+    return `<div style="margin:6px 0 12px"><div class="row small">${ic(rootIcon(r))}<b class="grow">${esc(r.name)}</b><span class="muted">${fmtSize(used)} / ${fmtSize(r.total)}</span></div>
     <div class="bar" style="margin-top:6px"><div style="width:${r.total ? Math.round(used / r.total * 100) : 0}%"></div></div></div>`;
   }).join('');
   return `<div class="card">
@@ -645,6 +647,7 @@ function settingsView() {
     </div>
     <div class="card"><h3>Çöp kutusu</h3><div class="small muted" style="margin-bottom:10px">Silinen dosyalar bu süre kadar saklanır.</div><div class="chips">${days}</div></div>
     <div class="card"><h3>Depolama</h3>${roots}
+      ${volumeDiagHtml()}
       <div class="kv"><span>Dosya erişim izni</span><span style="color:${S.perm ? '#6EE7B7' : '#FF8DA1'}">${S.perm ? 'Verildi' : 'Verilmedi'}</span></div>
       ${S.perm ? '' : `<div class="sp"></div><button class="btn primary block" data-act="grant">İzin ver</button>`}
     </div>
@@ -654,6 +657,17 @@ function settingsView() {
       <div class="kv"><span>Cihaz</span><span>${esc(i.device || '-')}</span></div>
       <div class="kv"><span>Android API</span><span>${esc(i.sdk || '-')}</span></div>
     </div>`;
+}
+
+function volumeDiagHtml() {
+  if (typeof N.getVolumes !== 'function') return '';
+  let v = [];
+  try { v = JSON.parse(N.getVolumes()); } catch (e) {}
+  if (!v.length) return '';
+  const st = { mounted: 'bağlı', mounted_ro: 'salt okunur', unmounted: 'bağlı değil', removed: 'çıkarıldı', checking: 'denetleniyor', bad_removal: 'düzgün çıkarılmadı', unmountable: 'okunamıyor', ejecting: 'çıkarılıyor' };
+  return `<div class="label">Android'in gördüğü depolamalar</div>` + v.map(x => `<div class="kv"><span>${ic(x.kind === 'usb' ? 'usb' : x.kind === 'sd' ? 'sd' : 'drive')} ${esc(x.name)}</span>
+    <span style="color:${x.readable ? '#6EE7B7' : '#FCD34D'}">${x.readable ? 'erişilebilir' : (st[x.state] || x.state) + (x.state === 'mounted' ? ' · erişim yok' : '')}</span></div>`).join('')
+    + (v.some(x => !x.readable && x.state === 'mounted') ? `<div class="note">Bu depolama bağlı ama Android doğrudan erişim izni vermiyor. Bu durumu bana bildirin; erişim için ek bir izin adımı eklenecek.</div>` : '');
 }
 
 async function checkUpdate() {
@@ -1271,7 +1285,24 @@ window.onNativeBack = () => {
   return false;
 };
 
+const rootIcon = r => (r.kind === 'usb' ? 'usb' : r.kind === 'sd' ? 'sd' : 'drive');
+
+function refreshRoots(announce) {
+  const before = S.roots.map(r => r.path).join('|');
+  try { S.roots = JSON.parse(N.getRoots()); } catch (e) { return; }
+  if (S.roots.map(r => r.path).join('|') === before) return;
+  if (announce) {
+    const added = S.roots.filter(r => !before.split('|').includes(r.path));
+    toast(added.length ? `${added.map(r => r.name).join(', ')} bağlandı` : 'Depolama çıkarıldı');
+  }
+  if (S.files.path && !S.roots.some(r => S.files.path === r.path || S.files.path.startsWith(r.path + '/'))) { S.files.path = null; S.files.data = null; }
+  if (S.tab === 'files' && !S.files.data && S.roots[0]) openDir(S.roots[0].path);
+  if (!modalOpen() && !V.open) render();
+}
+on('storageChanged', () => refreshRoots(true));
+
 on('resume', () => {
+  refreshRoots(false);
   const p = N.hasPermission();
   if (p !== S.perm) {
     S.perm = p;

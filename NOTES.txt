@@ -1,1 +1,1 @@
-Sonuç ekranı artık taramanın hangi filtreyle yapıldığını gösteriyor (ör. yalnızca Fotoğraf dosyalarına bakıldı).
+Yeni: USB bellek ve SD kart desteği iyileştirildi (uygulama 1.2 ile). Takılan USB bellek kendi adıyla ayrı bir bölüm olarak görünür, takıp çıkarınca liste kendiliğinden yenilenir. Ayarlar > Depolama altında Android in gördüğü tüm depolamalar listelenir.
