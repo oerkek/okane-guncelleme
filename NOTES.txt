@@ -1,1 +1,1 @@
-Yeni: Benzer dosyalar. İçeriği birebir aynı olmasa da boyutu neredeyse aynı, adı soldan %90 aynı ya da yalnızca son 4 karakteri farklı olan dosyalar da bulunur (ör. video.mp4 ve video_1.mp4). Benzer gruplar ayrıca işaretlenir.
+Düzeltme: Benzer dosya kuralı sıkılaştırıldı. Yalnızca sıra numarası farklı olan fotoğraflar (ör. WA0012 / WA0015) artık eşleşmez; yalnızca kopya eki taşıyan adlar (_1, (1), Kopya) benzer sayılır. Fotoğraf ve videolarda görüntüler de karşılaştırılır, görüntüsü farklı olanlar elenir.

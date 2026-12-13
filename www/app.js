@@ -251,7 +251,7 @@ function scanSetupView() {
       <div class="label">En küçük dosya boyutu</div><div class="chips">${sizes}</div>
       <div class="sp"></div>
       <div class="switch" data-act="optHidden"><div><div>Gizli dosyaları da tara</div><div class="small muted">Adı nokta ile başlayan klasör ve dosyalar</div></div><div class="tg ${o.hidden ? 'on' : ''}"></div></div>
-      <div class="switch" data-act="optSimilar"><div><div>Benzer dosyaları da bul</div><div class="small muted">İçeriği birebir aynı olmasa da boyutu neredeyse aynı, adı soldan %90 aynı ya da yalnızca son 4 karakteri farklı olanlar (ör. video.mp4 ve video_1.mp4)</div></div><div class="tg ${o.similar !== false ? 'on' : ''}"></div></div>
+      <div class="switch" data-act="optSimilar"><div><div>Benzer dosyaları da bul</div><div class="small muted">Boyutu neredeyse aynı ve adı kopya eki taşıyanlar (ör. video.mp4 ile video_1.mp4 ya da foto (1).jpg). Fotoğraf ve videolarda görüntü de karşılaştırılır</div></div><div class="tg ${o.similar !== false ? 'on' : ''}"></div></div>
       ${o.similar !== false ? `<div class="label">İzin verilen boyut farkı</div><div class="chips">${[[0, 'Tam aynı'], [0.001, '%0,1'], [0.01, '%1'], [0.05, '%5']].map(([v, l]) => `<button class="chip ${(o.tol ?? 0.001) === v ? 'on' : ''}" data-act="optTol" data-v="${v}">${l}</button>`).join('')}</div>` : ''}
       <div class="sp"></div>
       <button class="btn primary block" data-act="startScan" ${sel.length ? '' : 'disabled'}>${ic('search')} Taramayı başlat</button>
@@ -260,16 +260,17 @@ function scanSetupView() {
 
 function scanningView() {
   const p = S.scan.progress || { phase: 'walk' };
-  const phases = { walk: 'Dosyalar listeleniyor…', quick: 'Hızlı karşılaştırma…', full: 'İçerikler doğrulanıyor…', names: 'Benzer adlar karşılaştırılıyor…' };
+  const phases = { walk: 'Dosyalar listeleniyor…', quick: 'Hızlı karşılaştırma…', full: 'İçerikler doğrulanıyor…', names: 'Benzer adlar karşılaştırılıyor…', visual: 'Görüntüler karşılaştırılıyor…' };
   let pct = null, big = fmtNum(p.files || 0), sub = 'dosya bulundu';
   if (p.phase === 'quick' && p.total) { pct = p.done / p.total; big = Math.round(pct * 100) + '%'; sub = `${fmtNum(p.done)} / ${fmtNum(p.total)} aday`; }
+  if (p.phase === 'visual' && p.total) { pct = p.done / p.total; big = Math.round(pct * 100) + '%'; sub = `${fmtNum(p.done)} / ${fmtNum(p.total)} görüntü`; }
   if (p.phase === 'full' && p.totalBytes) { pct = p.bytes / p.totalBytes; big = Math.round(pct * 100) + '%'; sub = `${fmtSize(p.bytes)} / ${fmtSize(p.totalBytes)}`; }
   const C = 2 * Math.PI * 64;
   const ring = pct == null
     ? `<circle cx="75" cy="75" r="64" stroke="#26315A" stroke-width="10"/><circle class="spin" cx="75" cy="75" r="64" stroke="url(#gr)" stroke-width="10" stroke-dasharray="${C * 0.25} ${C}" />`
     : `<circle cx="75" cy="75" r="64" stroke="#26315A" stroke-width="10"/><circle cx="75" cy="75" r="64" stroke="url(#gr)" stroke-width="10" stroke-dasharray="${C * pct} ${C}"/>`;
   const steps = S.scan.opts.similar !== false ? 4 : 3;
-  const step = { walk: 1, quick: 2, full: 3, names: 4 }[p.phase] || 1;
+  const step = { walk: 1, quick: 2, full: 3, names: 4, visual: 4 }[p.phase] || 1;
   return `<div class="card hero" id="scanCard">
     <div class="progress-ring"><svg viewBox="0 0 150 150"><defs><linearGradient id="gr"><stop offset="0" stop-color="#6D72F6"/><stop offset="1" stop-color="#4F8CFF"/></linearGradient></defs>${ring}</svg>
       <div class="t"><div><b>${big}</b><span>${sub}</span></div></div></div>
@@ -365,7 +366,7 @@ function groupHtml(g) {
       <div class="grow"><div class="ttl ell">${esc(f0.name)}</div>
       <div class="sub">${g.similar ? '<span class="badge warn">benzer</span> ' : ''}${g.files.length} ${g.similar ? 'dosya' : 'kopya'} · ${fmtSize(g.size)} · <span style="color:#FF8DA1">${fmtSize(g.wasted)} fazla</span>${nSel ? ` · ${nSel} seçili` : ''}</div></div>
       <button class="more" data-act="groupMenu" data-g="${g._i}">${ic('more')}</button>
-    </div>${g.similar ? `<div class="g-note">${ic('info')}<span>Adı ve boyutu çok benziyor ama içeriği birebir aynı değil. Silmeden önce açıp bakın.</span></div>` : ''}${rows}</div>`;
+    </div>${g.similar ? `<div class="g-note">${ic('info')}<span>${g.visual ? 'Adı, boyutu ve görüntüsü çok benziyor' : 'Adı ve boyutu çok benziyor'} ama içeriği birebir aynı değil. Silmeden önce açıp bakın.</span></div>` : ''}${rows}</div>`;
 }
 
 function refreshGroup(i) {
@@ -417,7 +418,16 @@ async function startScan() {
     if (all.cancelled) { S.scan.status = S.scan.result ? 'done' : 'idle'; toast('Tarama durduruldu'); render(); return; }
     const extSet = new Set(opts.extensions);
     const cand = all.files.filter(f => f.size >= Math.max(1, o.minSize) && (!extSet.size || extSet.has(extOf(f.name))));
-    const sim = findSimilarGroups(cand, r.groups, o.tol ?? 0.001);
+    let sim = findSimilarGroups(cand, r.groups, o.tol ?? 0.001);
+    const nVis = sim.filter(g => ['image', 'video'].includes(catOf(g.files[0].name))).reduce((t, g) => t + g.files.length, 0);
+    if (nVis) {
+      S.scan.progress = { phase: 'visual', files: all.files.length, done: 0, total: nVis };
+      if ($('#scanCard')) $('#scanCard').outerHTML = scanningView();
+      sim = await verifyVisual(sim, d => {
+        S.scan.progress = { phase: 'visual', files: all.files.length, done: d, total: nVis };
+        if ($('#scanCard')) $('#scanCard').outerHTML = scanningView();
+      });
+    }
     r.groups = r.groups.concat(sim).sort((a, b) => b.wasted - a.wasted);
     r.similarGroups = sim.length;
     r.wastedBytes = r.groups.reduce((t, g) => t + g.wasted, 0);
@@ -1255,18 +1265,69 @@ on('resume', () => {
 // ------------------------------------------------------------------ similar files
 let scanCancelled = false;
 
-/** Name rule: read from the left; at least 90% shared, or only the last 4 characters differ. */
+/**
+ * Name rule: read from the left. The shorter name must be the start of the longer one, and the extra
+ * part at the end must look like a copy mark: "_1", "-2", " (1)", " - Kopya", "copy". A different
+ * number in the same place (IMG_0012 / IMG_0015, 143012 / 143015) means a different photo, not a copy.
+ */
+const COPY_TAIL = /^(?:[\s_\-.]+\d{1,3}|\s?\(\d{1,3}\)|[\s_\-.]*(?:copy|kopya|kopyası|kopyasi|kopie|copie)(?:[\s_\-.]*\(?\d{1,3}\)?)?)$/i;
 function namesSimilar(a, b) {
   const x = a.toLowerCase(), y = b.toLowerCase();
   const ex = extOf(x), ey = extOf(y);
   if (ex !== ey) return false;
   const bx = ex ? x.slice(0, -(ex.length + 1)) : x, by = ey ? y.slice(0, -(ey.length + 1)) : y;
   if (bx === by) return true;
-  let p = 0;
-  while (p < bx.length && p < by.length && bx[p] === by[p]) p++;
-  const L = Math.max(bx.length, by.length);
-  if (p < 5) return false;
-  return p / L >= 0.9 || L - p <= 4;
+  const [sh, lo] = bx.length <= by.length ? [bx, by] : [by, bx];
+  if (sh.length < 5 || !lo.startsWith(sh)) return false;
+  return COPY_TAIL.test(lo.slice(sh.length));
+}
+
+/** 64-bit difference hash of a file's thumbnail, or null when no thumbnail exists. */
+function visualHash(path) {
+  return new Promise(res => {
+    const im = new Image();
+    const t = setTimeout(() => res(null), 10000);
+    im.onload = () => {
+      clearTimeout(t);
+      try {
+        const c = document.createElement('canvas');
+        c.width = 9; c.height = 8;
+        const g = c.getContext('2d');
+        g.drawImage(im, 0, 0, 9, 8);
+        const d = g.getImageData(0, 0, 9, 8).data;
+        const lum = i => d[i * 4] * 0.299 + d[i * 4 + 1] * 0.587 + d[i * 4 + 2] * 0.114;
+        const bits = [];
+        for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) bits.push(lum(y * 9 + x) > lum(y * 9 + x + 1) ? 1 : 0);
+        res(bits);
+      } catch (e) { res(null); }
+    };
+    im.onerror = () => { clearTimeout(t); res(null); };
+    im.src = '/__thumb?p=' + encodeURIComponent(path);
+  });
+}
+const hamming = (a, b) => a.reduce((t, v, i) => t + (v !== b[i] ? 1 : 0), 0);
+
+/** For photo and video groups, keep only files whose pictures really look alike. */
+async function verifyVisual(groups, onProg) {
+  const out = [];
+  let done = 0;
+  for (const g of groups) {
+    const c = catOf(g.files[0].name);
+    if (c !== 'image' && c !== 'video') { out.push(g); continue; }
+    const hs = [];
+    for (const f of g.files) { hs.push(await visualHash(f.path)); onProg(++done); }
+    const clusters = [];
+    g.files.forEach((f, i) => {
+      if (!hs[i]) return; // no picture to compare: leave it out to be safe
+      const cl = clusters.find(k => hamming(k.h, hs[i]) <= 6);
+      if (cl) cl.files.push(f); else clusters.push({ h: hs[i], files: [f] });
+    });
+    clusters.filter(k => k.files.length > 1).forEach(k => {
+      const max = Math.max(...k.files.map(f => f.size));
+      out.push(Object.assign({}, g, { files: k.files, size: max, wasted: k.files.reduce((t, f) => t + f.size, 0) - max, visual: true }));
+    });
+  }
+  return out;
 }
 
 /**
