@@ -1,1 +1,1 @@
-Yeni: Dosya türleri bölümü. Tüm fotoğrafları, videoları, müzikleri, belgeleri ve diğer dosyaları ayrı ayrı, boyuta göre sıralı görün; fotoğraf ve videolar için ızgara görünümü.
+Yeni: Benzer dosyalar. İçeriği birebir aynı olmasa da boyutu neredeyse aynı, adı soldan %90 aynı ya da yalnızca son 4 karakteri farklı olan dosyalar da bulunur (ör. video.mp4 ve video_1.mp4). Benzer gruplar ayrıca işaretlenir.

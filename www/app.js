@@ -126,7 +126,8 @@ const S = {
   info: {},
   scan: {
     status: 'idle', progress: null, result: null,
-    opts: { roots: null, cat: 'all', minSize: 1, hidden: false },
+    opts: { roots: null, cat: 'all', minSize: 1, hidden: false, similar: true, tol: 0.001 },
+    kind: 'all',
     sel: new Set(), filter: 'all', sort: 'wasted', shown: 30,
   },
   files: { path: null, data: null, sel: new Set(), sort: 'name', desc: false, hidden: false, loading: false },
@@ -242,7 +243,7 @@ function scanSetupView() {
   return `<div class="card hero">
       <div class="big-ic">${ic('copy')}</div>
       <h2>İkiz dosyaları bul</h2>
-      <p>Telefonunuzdaki birebir aynı dosyaları içeriklerine göre bulur.<br>Yalnızca içeriği tamamen aynı olanlar listelenir.</p>
+      <p>İçeriği birebir aynı dosyaları bulur. İsterseniz adı ve boyutu çok benzeyen kopyaları da ayrıca “benzer” olarak gösterir.</p>
     </div>
     <div class="card">
       <h3>Nerede aransın?</h3>${roots || '<div class="muted small">Depolama bulunamadı</div>'}
@@ -250,6 +251,8 @@ function scanSetupView() {
       <div class="label">En küçük dosya boyutu</div><div class="chips">${sizes}</div>
       <div class="sp"></div>
       <div class="switch" data-act="optHidden"><div><div>Gizli dosyaları da tara</div><div class="small muted">Adı nokta ile başlayan klasör ve dosyalar</div></div><div class="tg ${o.hidden ? 'on' : ''}"></div></div>
+      <div class="switch" data-act="optSimilar"><div><div>Benzer dosyaları da bul</div><div class="small muted">İçeriği birebir aynı olmasa da boyutu neredeyse aynı, adı soldan %90 aynı ya da yalnızca son 4 karakteri farklı olanlar (ör. video.mp4 ve video_1.mp4)</div></div><div class="tg ${o.similar !== false ? 'on' : ''}"></div></div>
+      ${o.similar !== false ? `<div class="label">İzin verilen boyut farkı</div><div class="chips">${[[0, 'Tam aynı'], [0.001, '%0,1'], [0.01, '%1'], [0.05, '%5']].map(([v, l]) => `<button class="chip ${(o.tol ?? 0.001) === v ? 'on' : ''}" data-act="optTol" data-v="${v}">${l}</button>`).join('')}</div>` : ''}
       <div class="sp"></div>
       <button class="btn primary block" data-act="startScan" ${sel.length ? '' : 'disabled'}>${ic('search')} Taramayı başlat</button>
     </div>`;
@@ -257,7 +260,7 @@ function scanSetupView() {
 
 function scanningView() {
   const p = S.scan.progress || { phase: 'walk' };
-  const phases = { walk: 'Dosyalar listeleniyor…', quick: 'Hızlı karşılaştırma…', full: 'İçerikler doğrulanıyor…' };
+  const phases = { walk: 'Dosyalar listeleniyor…', quick: 'Hızlı karşılaştırma…', full: 'İçerikler doğrulanıyor…', names: 'Benzer adlar karşılaştırılıyor…' };
   let pct = null, big = fmtNum(p.files || 0), sub = 'dosya bulundu';
   if (p.phase === 'quick' && p.total) { pct = p.done / p.total; big = Math.round(pct * 100) + '%'; sub = `${fmtNum(p.done)} / ${fmtNum(p.total)} aday`; }
   if (p.phase === 'full' && p.totalBytes) { pct = p.bytes / p.totalBytes; big = Math.round(pct * 100) + '%'; sub = `${fmtSize(p.bytes)} / ${fmtSize(p.totalBytes)}`; }
@@ -265,12 +268,13 @@ function scanningView() {
   const ring = pct == null
     ? `<circle cx="75" cy="75" r="64" stroke="#26315A" stroke-width="10"/><circle class="spin" cx="75" cy="75" r="64" stroke="url(#gr)" stroke-width="10" stroke-dasharray="${C * 0.25} ${C}" />`
     : `<circle cx="75" cy="75" r="64" stroke="#26315A" stroke-width="10"/><circle cx="75" cy="75" r="64" stroke="url(#gr)" stroke-width="10" stroke-dasharray="${C * pct} ${C}"/>`;
-  const step = { walk: 1, quick: 2, full: 3 }[p.phase] || 1;
+  const steps = S.scan.opts.similar !== false ? 4 : 3;
+  const step = { walk: 1, quick: 2, full: 3, names: 4 }[p.phase] || 1;
   return `<div class="card hero" id="scanCard">
     <div class="progress-ring"><svg viewBox="0 0 150 150"><defs><linearGradient id="gr"><stop offset="0" stop-color="#6D72F6"/><stop offset="1" stop-color="#4F8CFF"/></linearGradient></defs>${ring}</svg>
       <div class="t"><div><b>${big}</b><span>${sub}</span></div></div></div>
     <h2>${phases[p.phase] || 'Taranıyor…'}</h2>
-    <p>Adım ${step} / 3 · ${fmtNum(p.files || 0)} dosya incelendi</p>
+    <p>Adım ${step} / ${steps} · ${fmtNum(p.files || 0)} dosya incelendi</p>
     <div class="cur-path">&lrm;${esc(p.current ? rootLabel(p.current) : '')}</div>
     <div class="sp"></div>
     <button class="btn danger block" data-act="cancelScan">${ic('x')} Taramayı durdur</button>
@@ -281,6 +285,8 @@ function visibleGroups() {
   const sc = S.scan;
   let g = sc.result.groups.map((x, i) => (x._i = i, x));
   if (sc.filter !== 'all') g = g.filter(x => catOf(x.files[0].name) === sc.filter);
+  if (sc.kind === 'exact') g = g.filter(x => !x.similar);
+  if (sc.kind === 'similar') g = g.filter(x => x.similar);
   if (sc.sort === 'count') g = g.slice().sort((a, b) => b.files.length - a.files.length || b.wasted - a.wasted);
   else if (sc.sort === 'name') g = g.slice().sort((a, b) => a.files[0].name.localeCompare(b.files[0].name, 'tr'));
   else if (sc.sort === 'size') g = g.slice().sort((a, b) => b.size - a.size);
@@ -305,6 +311,9 @@ function resultsView() {
   const chips = [['all', 'Tümü', r.groups.length], ...Object.keys(CATS).filter(k => counts[k]).map(k => [k, CATS[k].label, counts[k]]),
     ...(counts.other ? [['other', 'Diğer', counts.other]] : [])]
     .map(([k, l, n]) => `<button class="chip ${sc.filter === k ? 'on' : ''}" data-act="filter" data-v="${k}">${l} <b>${n}</b></button>`).join('');
+  const nSim = r.groups.filter(g => g.similar).length;
+  const kindChips = nSim ? `<div class="chips" style="margin:8px 0 2px">${[['all', 'Hepsi', r.groups.length], ['exact', 'Birebir aynı', r.groups.length - nSim], ['similar', 'Benzer', nSim]]
+    .map(([k, l, n]) => `<button class="chip ${sc.kind === k ? 'on' : ''}" data-act="kindFilter" data-v="${k}">${k === 'similar' ? ic('info') : k === 'exact' ? ic('check') : ''}${l} <b>${n}</b></button>`).join('')}</div>` : '';
   const groups = visibleGroups();
   const shown = groups.slice(0, sc.shown).map(groupHtml).join('');
   return `<div class="card hero" style="padding:18px 14px 14px">
@@ -319,7 +328,7 @@ function resultsView() {
       <div class="row"><button class="btn primary grow" data-act="smart">${ic('spark')} Akıllı seç</button>
       <button class="btn grow" data-act="clearSel">Seçimi temizle</button></div>
     </div>
-    <div class="chips scroll">${chips}</div>
+    <div class="chips scroll">${chips}</div>${kindChips}
     <div class="toolbar">
       <select class="field" id="sortSel">
         <option value="wasted" ${sc.sort === 'wasted' ? 'selected' : ''}>En çok yer kaplayan</option>
@@ -345,7 +354,7 @@ function groupHtml(g) {
       <div class="grow">
         <div class="fname ell">${esc(f.name)}</div>
         <div class="fpath ell">${esc(rootLabel(f.parent))}</div>
-        <div class="fsub">${fmtDate(f.modified)}${f === oldest ? ' <span class="badge">en eski</span>' : ''}${sel ? ' <span class="badge del">silinecek</span>' : ''}</div>
+        <div class="fsub">${g.similar ? `<b style="color:var(--text)">${fmtSize(f.size)}</b> · ` : ''}${fmtDate(f.modified)}${f === oldest ? ' <span class="badge">en eski</span>' : ''}${sel ? ' <span class="badge del">silinecek</span>' : ''}</div>
       </div>
       <button class="more" data-act="fileMenu" data-g="${g._i}" data-f="${j}">${ic('more')}</button>
     </div>`;
@@ -354,9 +363,9 @@ function groupHtml(g) {
     <div class="g-head">
       <div data-act="viewDup" data-g="${g._i}" data-f="0" class="tap-view">${thumbHtml(f0.path, f0.name)}</div>
       <div class="grow"><div class="ttl ell">${esc(f0.name)}</div>
-      <div class="sub">${g.files.length} kopya · ${fmtSize(g.size)} · <span style="color:#FF8DA1">${fmtSize(g.wasted)} fazla</span>${nSel ? ` · ${nSel} seçili` : ''}</div></div>
+      <div class="sub">${g.similar ? '<span class="badge warn">benzer</span> ' : ''}${g.files.length} ${g.similar ? 'dosya' : 'kopya'} · ${fmtSize(g.size)} · <span style="color:#FF8DA1">${fmtSize(g.wasted)} fazla</span>${nSel ? ` · ${nSel} seçili` : ''}</div></div>
       <button class="more" data-act="groupMenu" data-g="${g._i}">${ic('more')}</button>
-    </div>${rows}</div>`;
+    </div>${g.similar ? `<div class="g-note">${ic('info')}<span>Adı ve boyutu çok benziyor ama içeriği birebir aynı değil. Silmeden önce açıp bakın.</span></div>` : ''}${rows}</div>`;
 }
 
 function refreshGroup(i) {
@@ -397,13 +406,32 @@ async function startScan() {
   const r = await call('startScan', JSON.stringify(opts));
   if (r.cancelled) { S.scan.status = S.scan.result ? 'done' : 'idle'; toast('Tarama durduruldu'); render(); return; }
   if (!r.ok) { S.scan.status = 'idle'; toast(r.error || 'Tarama başarısız'); render(); return; }
+  if (o.similar !== false) {
+    scanCancelled = false;
+    S.scan.progress = { phase: 'names', files: 0 };
+    if ($('#scanCard')) $('#scanCard').outerHTML = scanningView();
+    const all = await scanAllFiles({ roots, hidden: o.hidden }, p => {
+      S.scan.progress = { phase: 'names', files: p.files, current: p.current };
+      if ($('#scanCard')) $('#scanCard').outerHTML = scanningView();
+    }, () => scanCancelled);
+    if (all.cancelled) { S.scan.status = S.scan.result ? 'done' : 'idle'; toast('Tarama durduruldu'); render(); return; }
+    const extSet = new Set(opts.extensions);
+    const cand = all.files.filter(f => f.size >= Math.max(1, o.minSize) && (!extSet.size || extSet.has(extOf(f.name))));
+    const sim = findSimilarGroups(cand, r.groups, o.tol ?? 0.001);
+    r.groups = r.groups.concat(sim).sort((a, b) => b.wasted - a.wasted);
+    r.similarGroups = sim.length;
+    r.wastedBytes = r.groups.reduce((t, g) => t + g.wasted, 0);
+    r.duplicateFiles = r.groups.reduce((t, g) => t + g.files.length - 1, 0);
+  }
   S.scan.result = r;
+  S.scan.kind = 'all';
   S.scan.status = 'done';
   S.scan.filter = 'all';
   S.scan.shown = 30;
   render();
   $('#view').scrollTop = 0;
-  toast(r.groups.length ? `${fmtNum(r.groups.length)} ikiz grubu bulundu` : 'İkiz dosya bulunamadı');
+  const nSim = r.similarGroups || 0, nEx = r.groups.length - nSim;
+  toast(r.groups.length ? `${fmtNum(nEx)} birebir aynı, ${fmtNum(nSim)} benzer grup bulundu` : 'İkiz dosya bulunamadı');
 }
 
 on('scanProgress', p => {
@@ -451,7 +479,7 @@ function applyToResults(removed, renamed) {
       if (to) { S.scan.sel.delete(f.path); return Object.assign({}, f, { path: to, name: baseOf(to), parent: dirOf(to) }); }
       return f;
     });
-    g.wasted = g.size * Math.max(0, g.files.length - 1);
+    g.wasted = g.similar ? g.files.reduce((t, f) => t + f.size, 0) - Math.max(0, ...g.files.map(f => f.size)) : g.size * Math.max(0, g.files.length - 1);
     return g;
   }).filter(g => g.files.length > 1);
   rm.forEach(p => S.scan.sel.delete(p));
@@ -764,6 +792,11 @@ async function doTrash(paths) {
       `${allGone} grupta dosyanın TÜM kopyaları seçili. Bu dosyaların hiçbir kopyası kalmayacak.\n\nYine de çöp kutusuna taşınsın mı?`, 'Evet, taşı', true))) return;
   }
   const size = sizeOfPaths(paths);
+  if (S.tab === 'dups' && S.clean === 'dups' && S.scan.result) {
+    const set = new Set(paths);
+    const nSim = S.scan.result.groups.filter(g => g.similar).reduce((t, g) => t + g.files.filter(f => set.has(f.path)).length, 0);
+    if (nSim && !(await confirmDlg('Benzer dosyalar seçili', `Seçtiklerinizin ${fmtNum(nSim)} tanesi yalnızca BENZER: adı ve boyutu çok yakın ama içeriği birebir aynı değil.\n\nBunlara açıp baktıysanız devam edin.`, 'Devam et'))) return;
+  }
   const isEmptyKind = S.tab === 'dups' && S.clean === 'empty';
   const ok = isEmptyKind
     ? await confirmDlg('Boş klasörleri sil', `${fmtNum(paths.length)} boş klasör çöp kutusuna taşınacak.\nİstediğinizde geri yükleyebilirsiniz.`, 'Çöpe taşı', true)
@@ -922,7 +955,10 @@ document.addEventListener('click', async e => {
     case 'optSize': sc.opts.minSize = +el.dataset.v; render(); break;
     case 'optHidden': sc.opts.hidden = !sc.opts.hidden; render(); break;
     case 'startScan': startScan(); break;
-    case 'cancelScan': N.cancelScan(); break;
+    case 'cancelScan': scanCancelled = true; N.cancelScan(); break;
+    case 'optSimilar': sc.opts.similar = sc.opts.similar === false; render(); break;
+    case 'optTol': sc.opts.tol = +el.dataset.v; render(); break;
+    case 'kindFilter': sc.kind = el.dataset.v; sc.shown = 30; render(); break;
     case 'rescan': sc.status = 'idle'; sc.result = null; sc.sel.clear(); render(); break;
 
     // results
@@ -1216,6 +1252,61 @@ on('resume', () => {
   }
 });
 
+// ------------------------------------------------------------------ similar files
+let scanCancelled = false;
+
+/** Name rule: read from the left; at least 90% shared, or only the last 4 characters differ. */
+function namesSimilar(a, b) {
+  const x = a.toLowerCase(), y = b.toLowerCase();
+  const ex = extOf(x), ey = extOf(y);
+  if (ex !== ey) return false;
+  const bx = ex ? x.slice(0, -(ex.length + 1)) : x, by = ey ? y.slice(0, -(ey.length + 1)) : y;
+  if (bx === by) return true;
+  let p = 0;
+  while (p < bx.length && p < by.length && bx[p] === by[p]) p++;
+  const L = Math.max(bx.length, by.length);
+  if (p < 5) return false;
+  return p / L >= 0.9 || L - p <= 4;
+}
+
+/**
+ * Groups files whose size is (nearly) the same and whose names match the rule above.
+ * Pairs that are already byte-identical (in an exact group) are not repeated.
+ */
+function findSimilarGroups(files, exactGroups, tol) {
+  const inExact = new Map();
+  exactGroups.forEach((g, i) => g.files.forEach(f => inExact.set(f.path, i)));
+  const byExt = {};
+  files.forEach(f => (byExt[extOf(f.name)] = byExt[extOf(f.name)] || []).push(f));
+  const parent = new Map();
+  const find = p => { while (parent.get(p) !== p) { parent.set(p, parent.get(parent.get(p))); p = parent.get(p); } return p; };
+  const union = (a, b) => { const ra = find(a), rb = find(b); if (ra !== rb) parent.set(ra, rb); };
+  const byPath = new Map();
+  for (const ext in byExt) {
+    const list = byExt[ext].sort((a, b) => a.size - b.size);
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      const limit = a.size * (1 + tol) + (tol ? 0 : 0);
+      for (let j = i + 1, n = 0; j < list.length && list[j].size <= limit && n < 300; j++, n++) {
+        const b = list[j];
+        if (inExact.has(a.path) && inExact.get(a.path) === inExact.get(b.path)) continue;
+        if (!namesSimilar(a.name, b.name)) continue;
+        [a, b].forEach(f => { if (!parent.has(f.path)) { parent.set(f.path, f.path); byPath.set(f.path, f); } });
+        union(a.path, b.path);
+      }
+    }
+  }
+  const groups = {};
+  for (const p of parent.keys()) (groups[find(p)] = groups[find(p)] || []).push(byPath.get(p));
+  return Object.values(groups).filter(l => l.length > 1).map((l, i) => {
+    const max = Math.max(...l.map(f => f.size));
+    const tot = l.reduce((t, f) => t + f.size, 0);
+    l.sort((a, b) => a.modified - b.modified);
+    return { hash: 'sim' + i, similar: true, size: max, wasted: tot - max,
+      files: l.map(f => ({ path: f.path, name: f.name, parent: f.parent, size: f.size, modified: f.modified })) };
+  });
+}
+
 // ------------------------------------------------------------------ file types (all files by category)
 const TYPE_ORDER = ['image', 'video', 'audio', 'doc', 'apk', 'archive', 'other'];
 const TYPE_LABEL = { image: 'Fotoğraflar', video: 'Videolar', audio: 'Müzik ve ses', doc: 'Belgeler', apk: 'APK dosyaları', archive: 'Arşivler', other: 'Diğer dosyalar' };
@@ -1223,14 +1314,14 @@ const TYPE_COLOR = { image: '#60A5FA', video: '#F472B6', audio: '#FBBF24', doc: 
 let typesCancelled = false;
 
 /** Walks the chosen storages with several listDir calls in flight and collects every file. */
-async function scanAllFiles(opts, onProg) {
+async function scanAllFiles(opts, onProg, isCancelled = () => typesCancelled) {
   const files = [];
   const queue = [];
   let dirs = 0, last = 0, cur = '';
   for (const root of opts.roots) queue.push(root);
   const skip = new Set(opts.roots.flatMap(r => [r + '/Android/data', r + '/Android/obb']));
   async function worker() {
-    while (queue.length && !typesCancelled) {
+    while (queue.length && !isCancelled()) {
       const p = queue.pop();
       cur = p;
       const d = await call('listDir', p);
@@ -1249,8 +1340,8 @@ async function scanAllFiles(opts, onProg) {
   do {
     active = Array.from({ length: 4 }, worker);
     await Promise.all(active);
-  } while (queue.length && !typesCancelled);
-  return typesCancelled ? { ok: false, cancelled: true } : { ok: true, files, dirs };
+  } while (queue.length && !isCancelled());
+  return isCancelled() ? { ok: false, cancelled: true } : { ok: true, files, dirs };
 }
 
 async function startTypesScan() {

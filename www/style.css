@@ -251,3 +251,6 @@ body.has-sel #toast { bottom: calc(var(--tabs-h) + 92px); }
 .tile.sel { outline: 3px solid var(--bad); outline-offset: -3px; }
 .tile.sel .tile-chk { background: var(--bad); border-color: var(--bad); }
 .tile.sel .tile-chk svg { opacity: 1; }
+.badge.warn { background: #F59E0B2e; color: #FCD34D; }
+.g-note { display: flex; gap: 8px; align-items: flex-start; margin: 0 12px 10px; padding: 8px 10px; border-radius: 10px; background: #F59E0B14; border: 1px solid #F59E0B40; color: #FCD34D; font-size: 12.5px; }
+.g-note svg { width: 16px; height: 16px; flex: none; margin-top: 1px; }
