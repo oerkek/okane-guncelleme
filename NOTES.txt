@@ -1,1 +1,1 @@
-İlk sürüm.
+Yeni: Boş klasör bulucu, boyuta göre sıralama (artan/azalan), dosya görüntüleyici (fotoğraf, video, ses, metin).
