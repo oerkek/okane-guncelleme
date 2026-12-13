@@ -27,7 +27,7 @@
 <div id="viewer"></div>
 <div id="modal"></div>
 <div id="toast"></div>
-<script>if (!window.Native) document.write('<script src="mock.js"><\/script>');</script>
+<script>if (!window.Native) document.write('<script src="' + (location.hostname === '127.0.0.1' ? '/__native.js' : 'mock.js') + '"><\/script>');</script>
 <script src="app.js"></script>
 </body>
 </html>

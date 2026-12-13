@@ -256,3 +256,20 @@ body.has-sel #toast { bottom: calc(var(--tabs-h) + 92px); }
 .g-note svg { width: 16px; height: 16px; flex: none; margin-top: 1px; }
 .kv span svg { width: 16px; height: 16px; vertical-align: -3px; }
 .card .row.small svg { width: 16px; height: 16px; }
+
+/* wide screens (Windows) */
+@media (min-width: 820px) {
+  main { padding-left: max(16px, calc((100vw - 980px) / 2)); padding-right: max(16px, calc((100vw - 980px) / 2)); }
+  .topbar { padding-left: max(16px, calc((100vw - 980px) / 2)); padding-right: max(16px, calc((100vw - 980px) / 2)); }
+  .tabs { padding-left: calc((100vw - 640px) / 2); padding-right: calc((100vw - 640px) / 2); }
+  .selbar { left: 50%; right: auto; width: min(900px, calc(100vw - 32px)); transform: translate(-50%, 150%); }
+  .selbar.show { transform: translate(-50%, 0); }
+  .tgrid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  .scrim { align-items: center; justify-content: center; }
+  .sheet { max-width: 620px; border-radius: 22px; border: 1px solid var(--line); }
+  .picker { height: 80vh; }
+  .chips.scroll { margin: 0; padding: 0 0 2px; }
+  .crumbs { margin: 0 0 8px; padding: 0; }
+  .frow:hover, .tcard:hover { background: var(--card2); }
+  button { cursor: pointer; }
+}

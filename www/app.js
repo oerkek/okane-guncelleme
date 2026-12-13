@@ -77,6 +77,7 @@ function fmtDate(ms) {
   const p = n => String(n).padStart(2, '0');
   return `${p(d.getDate())}.${p(d.getMonth() + 1)}.${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
+const isPC = () => S.info && S.info.platform === 'windows';
 const fmtNum = n => Number(n || 0).toLocaleString('tr-TR');
 const extOf = n => { const i = n.lastIndexOf('.'); return i > 0 ? n.slice(i + 1).toLowerCase() : ''; };
 const CATS = {
@@ -193,7 +194,7 @@ function renderBanner() {
   const u = S.update;
   let h = '';
   if (u && u.updated) h = `<div class="banner">${ic('spark')}<span>Yeni arayüz (v${u.remoteVersion}) hazır.</span><button class="btn primary" data-act="reloadUi">Yenile</button></div>`;
-  else if (u && u.apk && u.apk.url) h = `<div class="banner">${ic('cloud')}<span>Uygulamanın yeni sürümü var${u.apk.versionName ? ' (' + esc(u.apk.versionName) + ')' : ''}.</span><button class="btn primary" data-act="getApk">İndir</button></div>`;
+  else if (u && u.apk && u.apk.url && !isPC()) h = `<div class="banner">${ic('cloud')}<span>Uygulamanın yeni sürümü var${u.apk.versionName ? ' (' + esc(u.apk.versionName) + ')' : ''}.</span><button class="btn primary" data-act="getApk">İndir</button></div>`;
   $('#banner').innerHTML = h;
 }
 
@@ -643,7 +644,7 @@ function settingsView() {
       <div class="row"><button class="btn grow" data-act="saveUrl">Kaydet</button><button class="btn primary grow" data-act="checkUpd">${ic('refresh')} Kontrol et</button></div>
       ${u ? `<div class="note ${u.cls}">${esc(u.text)}</div>` : ''}
       ${S.update && S.update.updated ? `<div class="sp"></div><button class="btn ok block" data-act="reloadUi">${ic('spark')} Yeni arayüzü yükle</button>` : ''}
-      ${S.update && S.update.apk && S.update.apk.url ? `<div class="sp"></div><button class="btn block" data-act="getApk">${ic('cloud')} Yeni uygulama sürümünü indir</button>` : ''}
+      ${S.update && S.update.apk && S.update.apk.url && !isPC() ? `<div class="sp"></div><button class="btn block" data-act="getApk">${ic('cloud')} Yeni uygulama sürümünü indir</button>` : ''}
     </div>
     <div class="card"><h3>Çöp kutusu</h3><div class="small muted" style="margin-bottom:10px">Silinen dosyalar bu süre kadar saklanır.</div><div class="chips">${days}</div></div>
     <div class="card"><h3>Depolama</h3>${roots}
@@ -654,8 +655,8 @@ function settingsView() {
     <div class="card"><h3>Hakkında</h3>
       <div class="row"><div class="logo" style="width:44px;height:44px">${ic('copy')}</div><div><b>OkanE File Manager</b><div class="small muted">İkiz dosya bulucu ve dosya yöneticisi</div></div></div>
       <div class="sp"></div>
-      <div class="kv"><span>Cihaz</span><span>${esc(i.device || '-')}</span></div>
-      <div class="kv"><span>Android API</span><span>${esc(i.sdk || '-')}</span></div>
+      <div class="kv"><span>${isPC() ? 'Bilgisayar' : 'Cihaz'}</span><span>${esc(i.device || '-')}</span></div>
+      ${isPC() ? '' : `<div class="kv"><span>Android API</span><span>${esc(i.sdk || '-')}</span></div>`}
     </div>`;
 }
 
@@ -665,9 +666,9 @@ function volumeDiagHtml() {
   try { v = JSON.parse(N.getVolumes()); } catch (e) {}
   if (!v.length) return '';
   const st = { mounted: 'bağlı', mounted_ro: 'salt okunur', unmounted: 'bağlı değil', removed: 'çıkarıldı', checking: 'denetleniyor', bad_removal: 'düzgün çıkarılmadı', unmountable: 'okunamıyor', ejecting: 'çıkarılıyor' };
-  return `<div class="label">Android'in gördüğü depolamalar</div>` + v.map(x => `<div class="kv"><span>${ic(x.kind === 'usb' ? 'usb' : x.kind === 'sd' ? 'sd' : 'drive')} ${esc(x.name)}</span>
+  return `<div class="label">${isPC() ? 'Sürücüler' : "Android'in gördüğü depolamalar"}</div>` + v.map(x => `<div class="kv"><span>${ic(x.kind === 'usb' ? 'usb' : x.kind === 'sd' ? 'sd' : 'drive')} ${esc(x.name)}</span>
     <span style="color:${x.readable ? '#6EE7B7' : '#FCD34D'}">${x.readable ? 'erişilebilir' : (st[x.state] || x.state) + (x.state === 'mounted' ? ' · erişim yok' : '')}</span></div>`).join('')
-    + (v.some(x => !x.readable && x.state === 'mounted') ? `<div class="note">Bu depolama bağlı ama Android doğrudan erişim izni vermiyor. Bu durumu bana bildirin; erişim için ek bir izin adımı eklenecek.</div>` : '');
+    + (!isPC() && v.some(x => !x.readable && x.state === 'mounted') ? `<div class="note">Bu depolama bağlı ama Android doğrudan erişim izni vermiyor. Bu durumu bana bildirin; erişim için ek bir izin adımı eklenecek.</div>` : '');
 }
 
 async function checkUpdate() {
@@ -907,7 +908,7 @@ async function fileActions(path, name, opts = {}) {
   const items = [
     { k: 'view', icon: 'eye', label: 'Görüntüle' },
     { k: 'open', icon: 'open', label: 'Başka uygulamada aç' },
-    { k: 'share', icon: 'share', label: 'Paylaş' },
+    isPC() ? { k: 'reveal', icon: 'folder', label: 'Klasörde göster' } : { k: 'share', icon: 'share', label: 'Paylaş' },
     { k: 'rename', icon: 'edit', label: 'Yeniden adlandır' },
     { k: 'move', icon: 'move', label: 'Taşı…' },
   ];
@@ -919,6 +920,7 @@ async function fileActions(path, name, opts = {}) {
   if (!it) return;
   if (it.k === 'open') N.openFile(path);
   else if (it.k === 'view') openViewer([{ path, name, size: opts.size || 0, modified: opts.modified || 0 }], 0, { type: 'single' });
+  else if (it.k === 'reveal') N.revealFile(path);
   else if (it.k === 'share') N.shareFiles(JSON.stringify([path]));
   else if (it.k === 'rename') doRename(path);
   else if (it.k === 'move') doMove([path]);
@@ -947,6 +949,24 @@ document.addEventListener('touchstart', e => {
   }, 480);
 }, { passive: true });
 ['touchend', 'touchmove', 'touchcancel'].forEach(ev => document.addEventListener(ev, () => clearTimeout(_lpTimer), { passive: true }));
+
+document.addEventListener('contextmenu', e => {
+  const row = e.target.closest('[data-act="item"]');
+  if (row) {
+    e.preventDefault();
+    const x = sortedItems()[+row.dataset.i];
+    if (x) { S.files.sel.has(x.path) ? S.files.sel.delete(x.path) : S.files.sel.add(x.path); render(); }
+    return;
+  }
+  if (isPC()) e.preventDefault();
+});
+document.addEventListener('keydown', e => {
+  if (modalOpen() || V.open || !isPC()) return;
+  if (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+  const c = currentSel();
+  if (e.key === 'Delete' && c && c.set.size) { e.preventDefault(); if (c.kind === 'trash') purgeIds([...c.set]); else doTrash([...c.set]); }
+  if (e.key === 'Escape' && c && c.set.size) { c.set.clear(); render(); }
+});
 
 document.addEventListener('change', e => {
   if (e.target.id === 'sortSel') { S.scan.sort = e.target.value; S.scan.shown = 30; render(); }
@@ -1100,6 +1120,7 @@ document.addEventListener('click', async e => {
     case 'vwPrev': viewerGo(-1); break;
     case 'vwNext': viewerGo(1); break;
     case 'vwOpen': N.openFile(V.list[V.i].path); break;
+    case 'vwReveal': N.revealFile(V.list[V.i].path); break;
     case 'vwShare': N.shareFiles(JSON.stringify([V.list[V.i].path])); break;
     case 'vwTrash': doTrash([V.list[V.i].path]); break;
     case 'vwMark': {
@@ -1680,7 +1701,7 @@ function emptyView() {
       <button class="more" data-act="emptyMenu" data-i="${i}">${ic('more')}</button></div>`).join('');
     return `<div class="card hero" style="padding:18px 14px 14px">
         <div class="muted small">Bulunan boş klasör</div><div class="wasted">${fmtNum(dirs.length)}</div>
-        <p>İçinde hiç dosya olmayan klasörler. Android'in standart klasörleri (DCIM, Download, Music…) listelenmez.</p>
+        <p>İçinde hiç dosya olmayan klasörler. ${isPC() ? "Windows'un standart klasörleri (Masaüstü, Belgeler, İndirilenler…) ve sistem klasörleri" : "Android'in standart klasörleri (DCIM, Download, Music…)"} listelenmez.</p>
         <div class="sp"></div><button class="btn primary block" data-act="eSelAll">${E.sel.size === dirs.length ? 'Seçimi kaldır' : 'Tümünü seç'}</button>
       </div><div class="files-list">${rows}</div>`;
   }
@@ -1813,7 +1834,8 @@ function renderViewer() {
   const f = V.list[V.i];
   if (!f) { closeViewer(); return; }
   const n = V.list.length;
-  let actions = `<button class="vbtn" data-act="vwShare">${ic('share')}<span>Paylaş</span></button>
+  let actions = isPC() ? `<button class="vbtn" data-act="vwReveal">${ic('folder')}<span>Klasörde göster</span></button>` : `<button class="vbtn" data-act="vwShare">${ic('share')}<span>Paylaş</span></button>`;
+  actions += `
     <button class="vbtn" data-act="vwOpen">${ic('open')}<span>Aç</span></button>`;
   if (V.ctx.type === 'dups') {
     const marked = S.scan.sel.has(f.path);
