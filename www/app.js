@@ -295,6 +295,18 @@ function visibleGroups() {
   return g;
 }
 
+function scanFilterNote(r) {
+  const w = r.scannedWith;
+  if (!w) return '';
+  const narrowed = w.cat !== 'all' || w.minSize > 1;
+  if (!narrowed && w.hidden) return '';
+  const scope = w.cat !== 'all' ? `yalnızca <b>${CATS[w.cat].label}</b> dosyalarına` : 'tüm dosyalara';
+  const extra = [];
+  if (w.minSize > 1) extra.push(`${fmtSize(w.minSize)} ve üstü`);
+  if (!w.hidden) extra.push('gizli dosyalar hariç');
+  return `<div class="g-note" style="margin:0 0 10px">${ic('info')}<span>Bu taramada ${scope} bakıldı${extra.length ? ` (${extra.join(', ')})` : ''}.${narrowed ? ' Diğer dosyalar karşılaştırılmadı; hepsi için türü ve boyutu “Tümü” seçip yeniden tarayın.' : ''}</span></div>`;
+}
+
 function resultsView() {
   const sc = S.scan, r = sc.result;
   if (!r.groups.length && r.cleaned) {
@@ -304,7 +316,7 @@ function resultsView() {
   }
   if (!r.groups.length) {
     return `<div class="card hero"><div class="big-ic" style="background:linear-gradient(140deg,#10B981,#34D399)">${ic('check')}</div>
-      <h2>Hiç ikiz dosya yok</h2><p>${fmtNum(r.filesScanned)} dosya tarandı, birebir aynı dosya bulunamadı. Harika!</p>
+      <h2>Hiç ikiz dosya yok</h2><p>${fmtNum(r.filesScanned)} dosya tarandı, birebir aynı dosya bulunamadı.</p>${scanFilterNote(r)}
       <div class="sp"></div><button class="btn primary block" data-act="rescan">${ic('refresh')} Yeniden tara</button></div>`;
   }
   const counts = {};
@@ -329,7 +341,7 @@ function resultsView() {
       <div class="row"><button class="btn primary grow" data-act="smart">${ic('spark')} Akıllı seç</button>
       <button class="btn grow" data-act="clearSel">Seçimi temizle</button></div>
     </div>
-    <div class="chips scroll">${chips}</div>${kindChips}
+    ${scanFilterNote(r)}<div class="chips scroll">${chips}</div>${kindChips}
     <div class="toolbar">
       <select class="field" id="sortSel">
         <option value="wasted" ${sc.sort === 'wasted' ? 'selected' : ''}>En çok yer kaplayan</option>
@@ -433,6 +445,7 @@ async function startScan() {
     r.wastedBytes = r.groups.reduce((t, g) => t + g.wasted, 0);
     r.duplicateFiles = r.groups.reduce((t, g) => t + g.files.length - 1, 0);
   }
+  r.scannedWith = { cat: o.cat, minSize: o.minSize, hidden: o.hidden, similar: o.similar !== false };
   S.scan.result = r;
   S.scan.kind = 'all';
   S.scan.status = 'done';

@@ -1,1 +1,1 @@
-Yeni: Klasör karşılaştır. Dosyalar sekmesinde bir klasörün menüsünden başka bir klasörle dosya dosya karşılaştırın: birebir aynı, boyutu farklı, içeriği farklı ve eksik dosyalar ayrı ayrı listelenir.
+Sonuç ekranı artık taramanın hangi filtreyle yapıldığını gösteriyor (ör. yalnızca Fotoğraf dosyalarına bakıldı).
