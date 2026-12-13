@@ -745,7 +745,7 @@ function promptDlg(title, value, okLabel = 'Kaydet') {
 }
 
 /** Folder picker for "move". Resolves with a folder path or undefined. */
-function pickFolder(title) {
+function pickFolder(title, okLabel) {
   return new Promise(res => {
     _modalClose = res;
     const st = { path: S.lastDest || (S.roots[0] && S.roots[0].path), data: null };
@@ -760,7 +760,7 @@ function pickFolder(title) {
           ${st.data && st.data.parent && st.path !== root.path ? `<div class="frow" data-act="pkUp">${thumbHtml('', '', true, true)}<div class="grow"><b>..</b> <span class="muted small">Üst klasör</span></div></div>` : ''}
           ${!st.data ? '<div class="empty">Yükleniyor…</div>' : dirs.length ? dirs.map((d, i) => `<div class="frow" data-act="pkDir" data-i="${i}">${thumbHtml('', '', true, true)}<div class="grow"><div class="fname ell">${esc(d.name)}</div><div class="fsub">${fmtNum(d.count)} öğe</div></div>${ic('chev')}</div>`).join('') : '<div class="empty small">Alt klasör yok</div>'}
         </div>
-        <div class="row" style="padding:0 4px"><button class="btn" data-act="pkNew">${ic('plus')}Yeni klasör</button><button class="btn primary grow" data-act="pkHere">${ic('move')} Buraya taşı</button></div>
+        <div class="row" style="padding:0 4px"><button class="btn" data-act="pkNew">${ic('plus')}Yeni klasör</button><button class="btn primary grow" data-act="pkHere">${ic('move')} ${esc(okLabel || 'Buraya taşı')}</button></div>
       </div></div>`;
       st.dirs = dirs;
     };
@@ -887,7 +887,7 @@ async function fileActions(path, name, opts = {}) {
   if (opts.showFolder) items.push({ k: 'folder', icon: 'folder', label: 'Klasörünü göster', sub: rootLabel(dirOf(path)) });
   if (opts.apk) items.push({ k: 'apkinfo', icon: 'apk', label: 'APK bilgisi' });
   items.push({ k: 'trash', icon: 'trash', label: 'Çöp kutusuna taşı', bad: true });
-  if (opts.isDir) items.splice(0, 3);
+  if (opts.isDir) { items.splice(0, 3); items.unshift({ k: 'compare', icon: 'copy', label: 'Başka bir klasörle karşılaştır…', sub: 'Dosya dosya aynı mı, eksik ya da farklı olan var mı' }); }
   const it = await sheet(name, rootLabel(dirOf(path)), items);
   if (!it) return;
   if (it.k === 'open') N.openFile(path);
@@ -897,6 +897,10 @@ async function fileActions(path, name, opts = {}) {
   else if (it.k === 'move') doMove([path]);
   else if (it.k === 'trash') doTrash([path]);
   else if (it.k === 'folder') { S.tab = 'files'; openDir(dirOf(path)); render(); }
+  else if (it.k === 'compare') {
+    const other = await pickFolder('Karşılaştırılacak klasörü seçin', 'Bu klasörle karşılaştır');
+    if (other) compareFolders(path, other);
+  }
   else if (it.k === 'apkinfo') {
     const a = await call('apkInfo', path);
     confirmDlg('APK bilgisi', a.ok ? `Uygulama: ${a.label || '-'}\nPaket: ${a.package}\nSürüm: ${a.versionName || '-'}` : 'APK okunamadı', 'Tamam');
@@ -929,6 +933,8 @@ document.addEventListener('click', async e => {
 
   // modal-scoped actions
   if (a === 'scrim') { if (e.target === el) closeModal(); return; }
+  if (a === 'scrim2') { closeModal(); return; }
+  if (a === 'cmpCancel') { cmpCancelled = true; N.cancelScan(); return; }
   if (a === 'sheetPick') { closeModal(_sheetItems[+el.dataset.i]); return; }
   if (a === 'dlgYes') { closeModal(true); return; }
   if (a === 'dlgNo') { closeModal(a === 'dlgNo' && $('#dlgInput') ? null : false); return; }
@@ -1261,6 +1267,83 @@ on('resume', () => {
     render();
   }
 });
+
+// ------------------------------------------------------------------ folder compare (diagnostics)
+let cmpCancelled = false, cmpRunning = false;
+
+function cmpProgress(text, sub) {
+  $('#modal').innerHTML = `<div class="scrim center"><div class="dialog" style="text-align:center">
+    <div class="progress-ring" style="width:90px;height:90px;margin:4px auto 10px"><svg viewBox="0 0 150 150" style="width:90px;height:90px"><circle cx="75" cy="75" r="64" stroke="#26315A" stroke-width="12" fill="none"/>
+    <circle class="spin" cx="75" cy="75" r="64" stroke="#6D72F6" stroke-width="12" fill="none" stroke-dasharray="100 400"/></svg></div>
+    <h3>${esc(text)}</h3><p class="small">${esc(sub || '')}</p>
+    <div class="acts" style="justify-content:center"><button class="btn danger" data-act="cmpCancel">Durdur</button></div></div></div>`;
+}
+
+on('scanProgress', p => {
+  if (!cmpRunning) return;
+  const t = { walk: 'Dosyalar listeleniyor', quick: 'Hızlı karşılaştırma', full: 'İçerikler doğrulanıyor' }[p.phase] || '';
+  const sub = p.phase === 'full' && p.totalBytes ? `${Math.round(p.bytes / p.totalBytes * 100)}% · ${fmtSize(p.bytes)} / ${fmtSize(p.totalBytes)}` : `${fmtNum(p.files || 0)} dosya`;
+  cmpProgress('Klasörler karşılaştırılıyor…', `${t} · ${sub}`);
+});
+
+async function compareFolders(a, b) {
+  if (a === b || b.startsWith(a + '/') || a.startsWith(b + '/')) { toast('Bir klasör diğerinin içinde olamaz'); return; }
+  cmpCancelled = false; cmpRunning = true;
+  cmpProgress('Klasörler okunuyor…', '');
+  const la = await scanAllFiles({ roots: [a], hidden: true }, p => cmpProgress('Klasörler okunuyor…', `${fmtNum(p.files)} dosya`), () => cmpCancelled);
+  const lb = la.ok ? await scanAllFiles({ roots: [b], hidden: true }, p => cmpProgress('Klasörler okunuyor…', `${fmtNum(p.files)} dosya`), () => cmpCancelled) : la;
+  if (!la.ok || !lb.ok) { cmpRunning = false; closeModal(); toast('Karşılaştırma durduruldu'); return; }
+  cmpProgress('Klasörler karşılaştırılıyor…', 'İçerikler okunuyor');
+  const r = await call('startScan', JSON.stringify({ roots: [a, b], minSize: 1, hidden: true, extensions: [] }));
+  cmpRunning = false;
+  if (!r.ok) { closeModal(); toast(r.cancelled ? 'Karşılaştırma durduruldu' : (r.error || 'Karşılaştırma başarısız')); return; }
+  const hashOf = new Map();
+  r.groups.forEach(g => g.files.forEach(f => hashOf.set(f.path, g.hash)));
+  const rel = (root, f) => f.path.slice(root.length + 1);
+  const mb = new Map(lb.files.map(f => [rel(b, f), f]));
+  const res = { same: [], diffSize: [], diffContent: [], onlyA: [], onlyB: [] };
+  for (const fa of la.files) {
+    const k = rel(a, fa), fb = mb.get(k);
+    if (!fb) { res.onlyA.push({ name: k, size: fa.size }); continue; }
+    mb.delete(k);
+    if (fa.size !== fb.size) res.diffSize.push({ name: k, size: fa.size, size2: fb.size });
+    else if (fa.size === 0 || (hashOf.has(fa.path) && hashOf.get(fa.path) === hashOf.get(fb.path))) res.same.push(k);
+    else res.diffContent.push({ name: k, size: fa.size });
+  }
+  for (const [k, fb] of mb) res.onlyB.push({ name: k, size: fb.size });
+  const exts = {};
+  la.files.forEach(f => { const e = extOf(f.name) || '(uzantısız)'; exts[e] = (exts[e] || 0) + 1; });
+  const hiddenA = la.files.filter(f => f.name.startsWith('.') || f.path.slice(a.length).includes('/.')).length;
+  showCompare(a, b, la.files.length, lb.files.length, res, exts, hiddenA);
+}
+
+function showCompare(a, b, na, nb, res, exts, hiddenA) {
+  const sec = (title, list, fmt, cls) => list.length ? `<div class="label" style="color:${cls}">${title} (${fmtNum(list.length)})</div>
+    <div class="note" style="max-height:180px;overflow:auto;white-space:normal">${list.slice(0, 300).map(fmt).join('<br>')}${list.length > 300 ? '<br>…' : ''}</div>` : '';
+  const ok = !res.diffSize.length && !res.diffContent.length && !res.onlyA.length && !res.onlyB.length;
+  $('#modal').innerHTML = `<div class="scrim" data-act="scrim"><div class="sheet" style="max-height:92vh">
+    <div class="grab"></div>
+    <div class="st">Karşılaştırma sonucu<small>A: ${esc(rootLabel(a))}<br>B: ${esc(rootLabel(b))}</small></div>
+    <div style="overflow:auto;padding:0 10px">
+      <div class="kv"><span>A klasöründeki dosya</span><b>${fmtNum(na)}</b></div>
+      <div class="kv"><span>B klasöründeki dosya</span><b>${fmtNum(nb)}</b></div>
+      <div class="kv"><span>Birebir aynı olan</span><b style="color:#6EE7B7">${fmtNum(res.same.length)}</b></div>
+      <div class="kv"><span>Boyutu farklı</span><b style="color:${res.diffSize.length ? '#FCD34D' : 'inherit'}">${fmtNum(res.diffSize.length)}</b></div>
+      <div class="kv"><span>Boyutu aynı, içeriği farklı / okunamadı</span><b style="color:${res.diffContent.length ? '#FF8DA1' : 'inherit'}">${fmtNum(res.diffContent.length)}</b></div>
+      <div class="kv"><span>Yalnızca A'da var</span><b>${fmtNum(res.onlyA.length)}</b></div>
+      <div class="kv"><span>Yalnızca B'de var</span><b>${fmtNum(res.onlyB.length)}</b></div>
+      <div class="kv"><span>A'daki dosya türleri</span><span>${Object.entries(exts).sort((x, y) => y[1] - x[1]).map(([e, n]) => `${esc(e)}: ${n}`).join(', ')}</span></div>
+      ${hiddenA ? `<div class="kv"><span>A'daki gizli dosya</span><b>${fmtNum(hiddenA)}</b></div>` : ''}
+      ${ok ? `<div class="note ok">İki klasör birebir aynı.</div>` : ''}
+      ${sec('Boyutu farklı', res.diffSize, x => `${esc(x.name)} · A: ${fmtSize(x.size)} / B: ${fmtSize(x.size2)}`, '#FCD34D')}
+      ${sec('İçeriği farklı ya da okunamadı', res.diffContent, x => `${esc(x.name)} · ${fmtSize(x.size)}`, '#FF8DA1')}
+      ${sec("Yalnızca A'da", res.onlyA, x => `${esc(x.name)} · ${fmtSize(x.size)}`, 'var(--muted)')}
+      ${sec("Yalnızca B'de", res.onlyB, x => `${esc(x.name)} · ${fmtSize(x.size)}`, 'var(--muted)')}
+      <div class="sp"></div>
+    </div>
+    <button class="btn block" data-act="scrim2">Kapat</button>
+  </div></div>`;
+}
 
 // ------------------------------------------------------------------ similar files
 let scanCancelled = false;
