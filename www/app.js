@@ -1046,6 +1046,14 @@ document.addEventListener('click', async e => {
     case 'tRescan': S.types.status = 'idle'; S.types.result = null; S.types.cat = null; S.types.sel.clear(); render(); break;
     case 'tCat': S.types.cat = el.dataset.v; S.types.shown = 60; S.types.sel.clear(); render(); $('#view').scrollTop = 0; break;
     case 'tBack': S.types.cat = null; S.types.sel.clear(); render(); break;
+    case 'tSelAll': {
+      const T = S.types, list = typesSorted();
+      if (list.every(f => T.sel.has(f.path))) list.forEach(f => T.sel.delete(f.path));
+      else list.forEach(f => T.sel.add(f.path));
+      render();
+      if (T.sel.size) toast(`${fmtNum(T.sel.size)} dosya seçildi · ${fmtSize(selSize(currentSel()))}`);
+      break;
+    }
     case 'tGrid': S.types.grid = !S.types.grid; render(); break;
     case 'tSort': {
       const T = S.types, k = el.dataset.v;
@@ -1633,6 +1641,9 @@ function typesView() {
         <div class="grow" style="text-align:right"><b>${TYPE_LABEL[T.cat]}</b><div class="small muted">${fmtNum(list.length)} dosya · ${fmtSize(size)}</div></div></div>
       <div class="toolbar">${chip('size', 'Boyut')}${chip('date', 'Tarih')}${chip('name', 'Ad')}<span class="grow"></span>
         ${T.cat === 'image' || T.cat === 'video' ? `<button class="chip" data-act="tGrid">${ic(T.grid ? 'sort' : 'image')}${T.grid ? 'Liste' : 'Izgara'}</button>` : ''}</div>
+      ${list.length ? `<div class="row" style="margin:-2px 0 10px">
+        <button class="btn grow ${list.every(f => T.sel.has(f.path)) ? '' : 'primary'}" data-act="tSelAll">${ic('check')}${list.every(f => T.sel.has(f.path)) ? 'Seçimi kaldır' : `Tümünü seç (${fmtNum(list.length)})`}</button>
+        ${T.sel.size && !list.every(f => T.sel.has(f.path)) ? `<button class="btn" data-act="clearSel">Temizle</button>` : ''}</div>` : ''}
       ${list.length ? `<div id="tItems" class="${grid ? 'tgrid' : 'files-list'}">${items}</div>` : `<div class="empty">${ic('file')}<div>Bu türde dosya kalmadı</div></div>`}
       ${list.length > T.shown ? `<div class="load-more" id="tMore">${fmtNum(list.length - T.shown)} dosya daha yükleniyor…</div>` : ''}`;
   }

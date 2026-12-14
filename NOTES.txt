@@ -1,1 +1,1 @@
-Arayüz artık Windows sürümünü de destekliyor (Klasörde göster, sağ tıkla seçim, Delete tuşu, geniş ekran düzeni). Telefonda değişiklik yok.
+Yeni: Dosya türleri listesinde "Tümünü seç" düğmesi. Seçili türdeki tüm dosyalar tek dokunuşla seçilir; tekrar dokununca seçim kalkar.
