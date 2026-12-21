@@ -1,1 +1,1 @@
-Yeni: Dosya türleri listesinde "Tümünü seç" düğmesi. Seçili türdeki tüm dosyalar tek dokunuşla seçilir; tekrar dokununca seçim kalkar.
+Yeni: İçeriği birebir aynı ama uzantısı farklı dosyalar (ör. JPG ve MOV) işaretlenir; dosyanın gerçek türü içeriğinden okunur ve akıllı seçim doğru uzantılı dosyayı korur. Tarihleri aynı kopyalarda (1), _1, Kopya gibi ek taşımayan asıl dosya korunur.

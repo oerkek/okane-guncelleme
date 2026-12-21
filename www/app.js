@@ -360,7 +360,7 @@ function resultsView() {
 
 function groupHtml(g) {
   const f0 = g.files[0];
-  const oldest = g.files.reduce((a, b) => (b.modified < a.modified ? b : a));
+  const oldest = pickKeep(g.files, 'oldest');
   const nSel = g.files.filter(f => S.scan.sel.has(f.path)).length;
   const rows = g.files.map((f, j) => {
     const sel = S.scan.sel.has(f.path);
@@ -370,7 +370,7 @@ function groupHtml(g) {
       <div class="grow">
         <div class="fname ell">${esc(f.name)}</div>
         <div class="fpath ell">${esc(rootLabel(f.parent))}</div>
-        <div class="fsub">${g.similar ? `<b style="color:var(--text)">${fmtSize(f.size)}</b> · ` : ''}${fmtDate(f.modified)}${f === oldest ? ' <span class="badge">en eski</span>' : ''}${sel ? ' <span class="badge del">silinecek</span>' : ''}</div>
+        <div class="fsub">${g.similar ? `<b style="color:var(--text)">${fmtSize(f.size)}</b> · ` : ''}${fmtDate(f.modified)}${f === oldest ? ' <span class="badge">en eski</span>' : ''}${g.realExts && !rightExt(g, f) ? ' <span class="badge warn">yanlış uzantı</span>' : ''}${sel ? ' <span class="badge del">silinecek</span>' : ''}</div>
       </div>
       <button class="more" data-act="fileMenu" data-g="${g._i}" data-f="${j}">${ic('more')}</button>
     </div>`;
@@ -381,7 +381,7 @@ function groupHtml(g) {
       <div class="grow"><div class="ttl ell">${esc(f0.name)}</div>
       <div class="sub">${g.similar ? '<span class="badge warn">benzer</span> ' : ''}${g.files.length} ${g.similar ? 'dosya' : 'kopya'} · ${fmtSize(g.size)} · <span style="color:#FF8DA1">${fmtSize(g.wasted)} fazla</span>${nSel ? ` · ${nSel} seçili` : ''}</div></div>
       <button class="more" data-act="groupMenu" data-g="${g._i}">${ic('more')}</button>
-    </div>${g.similar ? `<div class="g-note">${ic('info')}<span>${g.visual ? 'Adı, boyutu ve görüntüsü çok benziyor' : 'Adı ve boyutu çok benziyor'} ama içeriği birebir aynı değil. Silmeden önce açıp bakın.</span></div>` : ''}${rows}</div>`;
+    </div>${g.extMismatch ? `<div class="g-note">${ic('info')}<span>İçerikleri birebir aynı ama uzantıları farklı (${g.extMismatch.map(e => e.toUpperCase()).join(', ')}). ${g.realType ? `Gerçek içerik: <b>${g.realType}</b>. Yanlış uzantılı dosya bozuk ya da yanlış adlandırılmış bir kopya; doğru uzantılı olanı tutun.` : 'Dosyalardan biri yanlış adlandırılmış olabilir; silmeden önce açıp bakın.'}</span></div>` : ''}${g.similar ? `<div class="g-note">${ic('info')}<span>${g.visual ? 'Adı, boyutu ve görüntüsü çok benziyor' : 'Adı ve boyutu çok benziyor'} ama içeriği birebir aynı değil. Silmeden önce açıp bakın.</span></div>` : ''}${rows}</div>`;
 }
 
 function refreshGroup(i) {
@@ -448,6 +448,7 @@ async function startScan() {
     r.wastedBytes = r.groups.reduce((t, g) => t + g.wasted, 0);
     r.duplicateFiles = r.groups.reduce((t, g) => t + g.files.length - 1, 0);
   }
+  await annotateMismatch(r.groups);
   r.scannedWith = { cat: o.cat, minSize: o.minSize, hidden: o.hidden, similar: o.similar !== false };
   S.scan.result = r;
   S.scan.kind = 'all';
@@ -466,16 +467,83 @@ on('scanProgress', p => {
   if (S.tab === 'dups' && $('#scanCard')) $('#scanCard').outerHTML = scanningView();
 });
 
+// ------------------------------------------------------------------ real file type (by content)
+const EXT_ALIAS = { jpeg: 'jpg', jfif: 'jpg', jpe: 'jpg', tif: 'tiff', htm: 'html', mpeg: 'mpg', m4v: 'mp4' };
+const normExt = n => { const e = extOf(n); return EXT_ALIAS[e] || e; };
+
+/** Reads a file's first bytes and says what it really is. */
+function sniffType(b) {
+  const s = (i, n) => String.fromCharCode(...b.slice(i, i + n));
+  if (b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF) return { label: 'JPEG fotoğraf', exts: ['jpg'] };
+  if (s(0, 4) === '\x89PNG') return { label: 'PNG resim', exts: ['png'] };
+  if (s(0, 4) === 'GIF8') return { label: 'GIF resim', exts: ['gif'] };
+  if (s(0, 4) === 'RIFF' && s(8, 4) === 'WEBP') return { label: 'WebP resim', exts: ['webp'] };
+  if (s(0, 4) === 'RIFF' && s(8, 4) === 'AVI ') return { label: 'AVI video', exts: ['avi'] };
+  if (s(0, 4) === 'RIFF' && s(8, 4) === 'WAVE') return { label: 'WAV ses', exts: ['wav'] };
+  if (s(0, 4) === '%PDF') return { label: 'PDF belge', exts: ['pdf'] };
+  if (s(4, 4) === 'ftyp') {
+    const br = s(8, 4);
+    if (/heic|heix|mif1|msf1|hevc/.test(br)) return { label: 'HEIC fotoğraf', exts: ['heic', 'heif'] };
+    if (br === 'qt  ') return { label: 'MOV video', exts: ['mov', 'mp4'] };
+    if (/M4A |M4B /.test(br)) return { label: 'M4A ses', exts: ['m4a', 'mp4'] };
+    if (/3gp|3g2/.test(br)) return { label: '3GP video', exts: ['3gp', 'mp4'] };
+    return { label: 'MP4 video', exts: ['mp4', 'mov', '3gp'] };
+  }
+  if (b[0] === 0x1A && b[1] === 0x45 && b[2] === 0xDF && b[3] === 0xA3) return { label: 'MKV/WebM video', exts: ['mkv', 'webm'] };
+  if (s(0, 3) === 'ID3' || (b[0] === 0xFF && (b[1] & 0xE0) === 0xE0)) return { label: 'MP3 ses', exts: ['mp3'] };
+  if (s(0, 4) === 'PK\x03\x04') return null; // zip, docx, apk… share one signature: cannot tell
+  return null;
+}
+
+/** Exact groups whose files carry different extensions: find what the content really is. */
+async function annotateMismatch(groups) {
+  if (!canStream()) return;
+  for (const g of groups) {
+    if (g.similar) continue;
+    const exts = new Set(g.files.map(f => normExt(f.name)));
+    if (exts.size < 2) continue;
+    g.extMismatch = [...exts];
+    try {
+      const r = await fetch(fileUrl(g.files[0].path), { headers: { Range: 'bytes=0-31' } });
+      const t = sniffType(new Uint8Array(await r.arrayBuffer()));
+      if (t) { g.realType = t.label; g.realExts = t.exts; }
+    } catch (e) {}
+  }
+}
+
+const rightExt = (g, f) => !g.realExts || g.realExts.includes(normExt(f.name));
+
+/** 1 if the name looks like a copy ("x (1).jpg", "x_1.jpg", "x - Kopya.jpg"), else 0. */
+function copyMark(name) {
+  const b = name.toLowerCase().replace(/\.[^.]+$/, '');
+  return /(\s?\(\d{1,3}\)|[\s_\-]+\d{1,2}|[\s_\-]*(copy|kopya|kopyası|kopyasi)(\s?\(?\d{1,3}\)?)?)$/.test(b) ? 1 : 0;
+}
+
+/** Pick the file to keep: by date, and on a tie the one that does not look like a copy. */
+function pickKeep(files, mode) {
+  return files.reduce((a, b) => {
+    const d = mode === 'newest' ? b.modified - a.modified : a.modified - b.modified;
+    if (Math.abs(d) > 2000) return d > 0 ? b : a;
+    const ca = copyMark(a.name), cb = copyMark(b.name);
+    if (ca !== cb) return cb < ca ? b : a;
+    return b.name.length < a.name.length ? b : a;
+  });
+}
+
 function smartSelect(mode) {
   const sc = S.scan;
   sc.sel.clear();
   const groups = sc.filter === 'all' ? sc.result.groups : visibleGroups();
   for (const g of groups) {
     let keep;
-    if (mode === 'oldest') keep = g.files.reduce((a, b) => (b.modified < a.modified ? b : a));
-    else if (mode === 'newest') keep = g.files.reduce((a, b) => (b.modified > a.modified ? b : a));
+    if (mode === 'oldest') keep = pickKeep(g.files, 'oldest');
+    else if (mode === 'newest') keep = pickKeep(g.files, 'newest');
     else if (mode === 'short') keep = g.files.reduce((a, b) => (b.path.length < a.path.length ? b : a));
     else if (mode === 'camera') keep = g.files.find(f => /\/(DCIM|Camera|Pictures)\//i.test(f.path)) || g.files.reduce((a, b) => (b.modified < a.modified ? b : a));
+    if (!rightExt(g, keep)) {
+      const ok = g.files.filter(f => rightExt(g, f));
+      if (ok.length) keep = pickKeep(ok, mode === 'newest' ? 'newest' : 'oldest');
+    }
     for (const f of g.files) if (f !== keep) sc.sel.add(f.path);
   }
   render();
@@ -1160,7 +1228,8 @@ document.addEventListener('click', async e => {
       if (it.k === 'open') { N.openFile(g.files[0].path); break; }
       g.files.forEach(f => sc.sel.delete(f.path));
       if (it.k !== 'none') {
-        const keep = g.files.reduce((x, y) => (it.k === 'keepOld' ? (y.modified < x.modified ? y : x) : (y.modified > x.modified ? y : x)));
+        const pool = g.files.some(f => rightExt(g, f)) ? g.files.filter(f => rightExt(g, f)) : g.files;
+        const keep = pickKeep(pool, it.k === 'keepOld' ? 'oldest' : 'newest');
         g.files.forEach(f => f !== keep && sc.sel.add(f.path));
       }
       refreshGroup(gi); renderSelbar(); break;
