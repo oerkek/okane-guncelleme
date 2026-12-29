@@ -25,11 +25,13 @@ const vdir = join(out, 'v' + version);
 for (const f of walk(www)) {
   const rel = relative(www, f).split('\\').join('/');
   if (rel === 'mock.js' || rel.startsWith('.')) continue;
-  const data = readFileSync(f);
+  let data = readFileSync(f);
+  // let the arayüz know its own version number
+  if (rel.endsWith('.js')) data = Buffer.from(data.toString('utf8').split('@@UI_VERSION@@').join(String(version)), 'utf8');
   files[rel] = createHash('sha256').update(data).digest('hex');
   const dest = join(vdir, rel);
   mkdirSync(join(dest, '..'), { recursive: true });
-  copyFileSync(f, dest);
+  writeFileSync(dest, data);
 }
 if (!files['index.html']) { console.error('index.html bulunamadı'); process.exit(1); }
 

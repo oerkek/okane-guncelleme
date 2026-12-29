@@ -1,1 +1,1 @@
-Yeni: Benzer ekranları bul. Bir ekran görüntüsünü açıp "Benzerleri"ne dokunun; aynı uygulamadan alınmış ekran görüntüleri, adları ve klasörleri ne olursa olsun tek ekranda listelenir. Tümünü seçip tek klasörde toplayabilirsiniz.
+Düzeltme: Yeni arayüz indirildiği halde ekranda eski sürüm açıksa artık üstte "Yeni arayüz hazır - Yenile" uyarısı çıkar. Ayarlar ekranı çalışan sürümü doğru gösterir.

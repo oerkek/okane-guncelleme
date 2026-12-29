@@ -3,6 +3,9 @@
 'use strict';
 
 const N = window.Native;
+/** The version of THIS arayüz; filled in by the publishing step (built-in copies keep the marker). */
+const UI_SELF = parseInt('@@UI_VERSION@@', 10) || 0;
+const runningUi = () => UI_SELF || (S.info && S.info.bundledUiVersion) || 0;
 const $ = (s, r = document) => r.querySelector(s);
 
 // ------------------------------------------------------------------ bridge
@@ -714,7 +717,7 @@ function settingsView() {
   return `<div class="card">
       <h3>Güncellemeler</h3>
       <div class="kv"><span>Uygulama sürümü</span><span>${esc(i.appVersion || '-')} (çekirdek v${i.nativeVersion})</span></div>
-      <div class="kv"><span>Arayüz sürümü</span><span>v${i.uiVersion} · ${i.uiSource === 'downloaded' ? 'güncellenmiş' : 'yerleşik'}</span></div>
+      <div class="kv"><span>Arayüz sürümü</span><span>v${runningUi()}${i.uiVersion > runningUi() ? ` · <b style="color:#FCD34D">v${i.uiVersion} indirildi</b>` : (UI_SELF ? ' · güncellenmiş' : ' · yerleşik')}</span></div>
       <div class="label">Güncelleme adresi</div>
       <input class="field" id="updUrl" placeholder="https://kullanici.github.io/okane-guncelleme/" value="${esc(i.updateUrl || '')}" autocomplete="off" autocapitalize="off" spellcheck="false">
       <div class="sp"></div>
@@ -722,7 +725,7 @@ function settingsView() {
       <div class="sp"></div>
       <div class="row"><button class="btn grow" data-act="saveUrl">Kaydet</button><button class="btn primary grow" data-act="checkUpd">${ic('refresh')} Kontrol et</button></div>
       ${u ? `<div class="note ${u.cls}">${esc(u.text)}</div>` : ''}
-      ${S.update && S.update.updated ? `<div class="sp"></div><button class="btn ok block" data-act="reloadUi">${ic('spark')} Yeni arayüzü yükle</button>` : ''}
+      ${(S.update && S.update.updated) || i.uiVersion > runningUi() ? `<div class="sp"></div><button class="btn ok block" data-act="reloadUi">${ic('spark')} Yeni arayüzü yükle</button>` : ''}
       ${S.update && S.update.apk && S.update.apk.url && !isPC() ? `<div class="sp"></div><button class="btn block" data-act="getApk">${ic('cloud')} Yeni uygulama sürümünü indir</button>` : ''}
     </div>
     <div class="card"><h3>Çöp kutusu</h3><div class="small muted" style="margin-bottom:10px">Silinen dosyalar bu süre kadar saklanır.</div><div class="chips">${days}</div></div>
@@ -755,6 +758,8 @@ async function checkUpdate() {
   render();
   const r = await call('checkUpdate');
   S.update = r;
+  try { S.info = JSON.parse(N.getInfo()); } catch (e) {}
+  if (r.ok && !r.updated && S.info.uiVersion > runningUi()) { r.updated = true; r.remoteVersion = S.info.uiVersion; r.message = `Arayüz v${S.info.uiVersion} indirilmiş ama henüz yüklenmemiş.`; }
   if (!r.ok) S.updateMsg = { cls: 'bad', text: r.error || 'Kontrol başarısız' };
   else {
     let t = r.message || '';
@@ -1440,6 +1445,7 @@ function refreshRoots(announce) {
 on('storageChanged', () => refreshRoots(true));
 
 on('resume', () => {
+  noticeDownloadedUi();
   refreshRoots(false);
   const p = N.hasPermission();
   if (p !== S.perm) {
@@ -2218,8 +2224,18 @@ function init() {
   loadPrefs();
   if (S.scan.opts.roots) S.scan.opts.roots = S.scan.opts.roots.filter(p => S.roots.some(r => r.path === p));
   if (S.scan.opts.roots && !S.scan.opts.roots.length) S.scan.opts.roots = null;
+  noticeDownloadedUi();
   render();
   if (S.perm) loadTrash();
   N.uiReady();
+}
+
+/** A newer arayüz was downloaded while this one was already open: offer to switch. */
+function noticeDownloadedUi() {
+  try { S.info = JSON.parse(N.getInfo()); } catch (e) { return; }
+  if (S.info.uiVersion > runningUi() && !(S.update && S.update.updated)) {
+    S.update = Object.assign({}, S.update || {}, { ok: true, updated: true, remoteVersion: S.info.uiVersion });
+    renderBanner();
+  }
 }
 init();
