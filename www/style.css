@@ -273,3 +273,6 @@ body.has-sel #toast { bottom: calc(var(--tabs-h) + 92px); }
   .frow:hover, .tcard:hover { background: var(--card2); }
   button { cursor: pointer; }
 }
+
+#lookItems .tile { aspect-ratio: var(--tile-ar, 1); }
+#lookItems .tile img { object-fit: cover; }

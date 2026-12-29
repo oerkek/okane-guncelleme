@@ -135,6 +135,7 @@ const S = {
   },
   files: { path: null, data: null, sel: new Set(), sort: 'name', desc: false, hidden: false, loading: false },
   clean: 'dups',
+  look: { open: false, ref: null, status: 'idle', results: [], sel: new Set(), level: 'normal', scope: 'shots', sort: 'score', roots: null, tab: 'dups' },
   types: { status: 'idle', opts: { roots: null, hidden: false }, progress: null, result: null, cat: null, sort: 'size', desc: true, grid: true, sel: new Set(), shown: 60 },
   empty: { status: 'idle', opts: { roots: null, hidden: false, ignoreJunk: true }, progress: null, result: null, sel: new Set() },
   trash: { data: null, sel: new Set() },
@@ -156,7 +157,8 @@ const savePref = (k, v) => { try { N.setPref(k, v); } catch (e) {} };
 
 // ------------------------------------------------------------------ render root
 function setTab(t) {
-  if (S.tab === t) return;
+  if (S.look.open && S.look.status !== 'running') S.look.open = false;
+  if (S.tab === t) { render(); return; }
   S.tab = t;
   if (t === 'files' && !S.files.data) openDir(S.files.path || (S.roots[0] && S.roots[0].path));
   if (t === 'trash') loadTrash();
@@ -169,6 +171,7 @@ function render() {
   const v = $('#view');
   $('#topActions').innerHTML = '';
   if (!S.perm && S.tab !== 'settings') v.innerHTML = permView();
+  else if (S.look.open && S.tab === S.look.tab) v.innerHTML = lookView();
   else if (S.tab === 'dups') v.innerHTML = dupsView();
   else if (S.tab === 'files') v.innerHTML = filesView();
   else if (S.tab === 'trash') v.innerHTML = trashView();
@@ -182,6 +185,7 @@ function render() {
 
 function renderTopActions() {
   let h = '';
+  if (S.look.open && S.tab === S.look.tab) { $('#topActions').innerHTML = ''; return; }
   if (S.perm && S.tab === 'dups' && S.clean === 'types' && S.types.status === 'done') h = `<button class="icon-btn" data-act="tRescan">${ic('refresh')}</button>`;
   else if (S.perm && S.tab === 'dups' && S.clean === 'empty' && S.empty.status === 'done') h = `<button class="icon-btn" data-act="emptyRescan">${ic('refresh')}</button>`;
   else if (S.perm && S.tab === 'dups' && S.clean === 'dups' && S.scan.status === 'done') h = `<button class="icon-btn" data-act="rescan" title="Yeniden tara">${ic('refresh')}</button>`;
@@ -554,6 +558,13 @@ function smartSelect(mode) {
 function applyToResults(removed, renamed) {
   const rm = new Set(removed || []);
   const rn = renamed || {};
+  if (S.look.results) {
+    S.look.results = S.look.results.filter(f => !rm.has(f.path)).map(f => rn[f.path] ? Object.assign({}, f, { path: rn[f.path], name: baseOf(rn[f.path]), parent: dirOf(rn[f.path]) }) : f);
+    if (S.look.ref && rn[S.look.ref.path]) S.look.ref = Object.assign({}, S.look.ref, { path: rn[S.look.ref.path], name: baseOf(rn[S.look.ref.path]) });
+    if (S.look.ref && rm.has(S.look.ref.path)) S.look.refGone = true;
+    rm.forEach(p => S.look.sel.delete(p));
+    Object.keys(rn).forEach(p => S.look.sel.delete(p));
+  }
   const T = S.types.result;
   if (T) {
     T.files = T.files.filter(f => !rm.has(f.path)).map(f => {
@@ -757,6 +768,7 @@ on('updateChecked', r => { if (r.ok && (r.updated || r.apk)) { S.update = r; ren
 
 // ------------------------------------------------------------------ selection bar
 function currentSel() {
+  if (S.look.open && S.tab === S.look.tab) return S.look.status === 'done' ? { kind: 'look', set: S.look.sel } : null;
   if (S.tab === 'dups' && S.clean === 'types') return S.types.status === 'done' && S.types.cat ? { kind: 'types', set: S.types.sel } : null;
   if (S.tab === 'dups' && S.clean === 'empty') return S.empty.status === 'done' ? { kind: 'empty', set: S.empty.sel } : null;
   if (S.tab === 'dups' && S.scan.status === 'done' && S.scan.result) return { kind: 'dups', set: S.scan.sel };
@@ -773,6 +785,7 @@ function selSize(c) {
   }
   if (c.kind === 'files') return sortedItems().filter(x => c.set.has(x.path)).reduce((s, x) => s + x.size, 0);
   if (c.kind === 'trash') return (S.trash.data.items || []).filter(x => c.set.has(x.id)).reduce((s, x) => s + x.size, 0);
+  if (c.kind === 'look') return lookList().filter(x => c.set.has(x.path)).reduce((s, x) => s + (x.size || 0), 0);
   if (c.kind === 'types') return S.types.result.files.filter(x => c.set.has(x.path)).reduce((s, x) => s + x.size, 0);
   return 0;
 }
@@ -885,6 +898,8 @@ function sizeOfPaths(paths) {
   if (S.scan.result) S.scan.result.groups.forEach(g => g.files.forEach(f => add(f.path, f.size)));
   if (S.files.data) S.files.data.items.forEach(x => add(x.path, x.size));
   if (S.types.result) S.types.result.files.forEach(x => add(x.path, x.size));
+  if (S.look.results) S.look.results.forEach(x => add(x.path, x.size));
+  if (S.look.ref) add(S.look.ref.path, S.look.ref.size);
   return s;
 }
 
@@ -982,6 +997,7 @@ async function fileActions(path, name, opts = {}) {
   ];
   if (opts.showFolder) items.push({ k: 'folder', icon: 'folder', label: 'Klasörünü göster', sub: rootLabel(dirOf(path)) });
   if (opts.apk) items.push({ k: 'apkinfo', icon: 'apk', label: 'APK bilgisi' });
+  if (!opts.isDir && LOOK_EXT.includes(extOf(name))) items.splice(1, 0, { k: 'look', icon: 'search', label: 'Benzer ekranları bul', sub: 'Aynı uygulamanın ekran görüntülerini bulur' });
   items.push({ k: 'trash', icon: 'trash', label: 'Çöp kutusuna taşı', bad: true });
   if (opts.isDir) { items.splice(0, 3); items.unshift({ k: 'compare', icon: 'copy', label: 'Başka bir klasörle karşılaştır…', sub: 'Dosya dosya aynı mı, eksik ya da farklı olan var mı' }); }
   const it = await sheet(name, rootLabel(dirOf(path)), items);
@@ -998,6 +1014,7 @@ async function fileActions(path, name, opts = {}) {
     const other = await pickFolder('Karşılaştırılacak klasörü seçin', 'Bu klasörle karşılaştır');
     if (other) compareFolders(path, other);
   }
+  else if (it.k === 'look') { S.look.tab = S.tab; startLook({ path, name, size: opts.size || 0, modified: opts.modified || 0 }); }
   else if (it.k === 'apkinfo') {
     const a = await call('apkInfo', path);
     confirmDlg('APK bilgisi', a.ok ? `Uygulama: ${a.label || '-'}\nPaket: ${a.package}\nSürüm: ${a.versionName || '-'}` : 'APK okunamadı', 'Tamam');
@@ -1100,6 +1117,23 @@ document.addEventListener('click', async e => {
       sc.sel.has(f.path) ? sc.sel.delete(f.path) : sc.sel.add(f.path);
       refreshGroup(+el.dataset.g); renderSelbar(); break;
     }
+    case 'lookClose': if (S.look.status === 'running') lookCancelled = true; S.look.open = false; render(); break;
+    case 'lookCancel': lookCancelled = true; break;
+    case 'lookLevel': S.look.level = el.dataset.v; render(); break;
+    case 'lookSort': S.look.sort = el.dataset.v; render(); break;
+    case 'lookScope': if (S.look.scope !== el.dataset.v) { S.look.scope = el.dataset.v; if (S.look.status !== 'running') startLook(S.look.ref); } break;
+    case 'lookView': { const l = lookList(); openViewer(l, +el.dataset.i, { type: 'types' }); break; }
+    case 'lookTog': {
+      const f = lookList()[+el.dataset.i];
+      if (!f || S.look.status !== 'done') break;
+      S.look.sel.has(f.path) ? S.look.sel.delete(f.path) : S.look.sel.add(f.path);
+      el.parentElement.classList.toggle('sel'); renderSelbar(); break;
+    }
+    case 'lookSelAll': {
+      const l = lookList();
+      if (l.every(f => S.look.sel.has(f.path))) S.look.sel.clear(); else l.forEach(f => S.look.sel.add(f.path));
+      render(); break;
+    }
     case 'seg': S.clean = el.dataset.v; render(); $('#view').scrollTop = 0; break;
     // file types
     case 'tRoot': {
@@ -1196,6 +1230,7 @@ document.addEventListener('click', async e => {
     case 'vwPrev': viewerGo(-1); break;
     case 'vwNext': viewerGo(1); break;
     case 'vwOpen': N.openFile(V.list[V.i].path); break;
+    case 'vwLook': { const f = V.list[V.i]; S.look.tab = S.tab; startLook({ path: f.path, name: f.name, size: f.size, modified: f.modified }); break; }
     case 'vwReveal': N.revealFile(V.list[V.i].path); break;
     case 'vwShare': N.shareFiles(JSON.stringify([V.list[V.i].path])); break;
     case 'vwTrash': doTrash([V.list[V.i].path]); break;
@@ -1375,6 +1410,11 @@ $('#tabs').addEventListener('click', e => {
 window.onNativeBack = () => {
   if (modalOpen()) { closeModal(); return true; }
   if (V.open) { closeViewer(); return true; }
+  if (S.look.open && S.tab === S.look.tab) {
+    if (S.look.sel.size) { S.look.sel.clear(); render(); return true; }
+    if (S.look.status === 'running') lookCancelled = true;
+    S.look.open = false; render(); return true;
+  }
   if (S.tab === 'dups' && S.clean === 'types' && S.types.cat && !S.types.sel.size) { S.types.cat = null; render(); return true; }
   const c = currentSel();
   if (c && c.set.size) { c.set.clear(); render(); return true; }
@@ -1698,6 +1738,7 @@ function typesView() {
       return `<div class="card hero" style="padding:18px 14px 14px">
           <div class="muted small">Toplam</div><div class="wasted">${fmtSize(total)}</div>
           <p>${fmtNum(files.length)} dosya · ${fmtNum(T.result.dirs)} klasör. Bir türe dokunun, dosyalar boyuta göre sıralansın.</p></div>
+        <div class="g-note" style="margin:0 0 10px">${ic('search')}<span>İpucu: Bir ekran görüntüsünü açıp <b>Benzerleri</b>'ne dokunursanız, aynı uygulamadan alınmış bütün ekran görüntüleri tek ekranda listelenir.</span></div>
         <div class="tcards">${cards}</div>`;
     }
     const list = typesSorted();
@@ -1746,6 +1787,176 @@ function observeTypesMore() {
     if (list.length <= T.shown) { lm.remove(); _tio.disconnect(); } else lm.textContent = `${fmtNum(list.length - T.shown)} dosya daha yükleniyor…`;
   }, { root: $('#view'), rootMargin: '800px' });
   _tio.observe(lm);
+}
+
+// ------------------------------------------------------------------ look-alike screens ("Benzer ekranları bul")
+// A screenshot is matched by its layout: the app's top bar (logo, colours) counts most,
+// the rest of the page a little. Different pages of the same app still match.
+const LOOK = { strict: 0.75, normal: 0.6, wide: 0.45 };
+let lookCancelled = false;
+
+function lookImage(path) {
+  return new Promise(res => {
+    const im = new Image();
+    const t = setTimeout(() => res(null), 12000);
+    im.onload = () => { clearTimeout(t); res(im); };
+    im.onerror = () => { clearTimeout(t); res(null); };
+    im.src = '/__thumb?p=' + encodeURIComponent(path);
+  });
+}
+
+function lookGrid(im, box, cols, rows) {
+  const c = document.createElement('canvas');
+  c.width = cols * 4; c.height = rows * 4;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  const w = im.naturalWidth, h = im.naturalHeight;
+  g.drawImage(im, box[0] * w, box[1] * h, (box[2] - box[0]) * w, (box[3] - box[1]) * h, 0, 0, c.width, c.height);
+  const d = g.getImageData(0, 0, c.width, c.height).data;
+  const mean = [], std = [];
+  for (let r = 0; r < rows; r++) for (let q = 0; q < cols; q++) {
+    let R = 0, G = 0, B = 0, L = 0, L2 = 0;
+    for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+      const i = ((r * 4 + y) * c.width + (q * 4 + x)) * 4;
+      const l = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+      R += d[i]; G += d[i + 1]; B += d[i + 2]; L += l; L2 += l * l;
+    }
+    mean.push([R / 16, G / 16, B / 16]);
+    std.push(Math.sqrt(Math.max(0, L2 / 16 - (L / 16) ** 2)));
+  }
+  return { mean, std };
+}
+
+async function lookPrint(path) {
+  const im = await lookImage(path);
+  if (!im || !im.naturalWidth) return null;
+  const ar = im.naturalWidth / im.naturalHeight;
+  const top = ar > 1 ? 0 : 0.035, band = ar > 1 ? 0.16 : 0.10;
+  try {
+    return { ar, head: lookGrid(im, [0, top, 1, top + band], 48, 4), whole: lookGrid(im, [0, 0, 1, 1], Math.max(6, Math.min(32, Math.round(12 * ar))), 12) };
+  } catch (e) { return null; }
+}
+
+function lookPart(r, c) {
+  let sw = 0, sm = 0;
+  for (let i = 0; i < r.mean.length; i++) {
+    const a = r.mean[i], b = c.mean[i];
+    const d = Math.sqrt(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2) / 3);
+    const m = Math.max(0, Math.min(1, 1 - d / 40));
+    const lum = a[0] * 0.299 + a[1] * 0.587 + a[2] * 0.114;
+    const plain = r.std[i] < 6 && (lum > 232 || lum < 28);
+    const w = (plain ? 0.15 : 1) + Math.min(r.std[i] / 20, 1.5);
+    sw += w; sm += w * m;
+  }
+  return sw ? sm / sw : 0;
+}
+
+function lookScore(r, c) {
+  if (!r || !c || Math.abs(c.ar - r.ar) / r.ar > 0.03) return 0;
+  return 0.7 * lookPart(r.head, c.head) + 0.3 * lookPart(r.whole, c.whole);
+}
+
+const LOOK_EXT = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'];
+const isCameraPath = p => /\/DCIM\/(Camera|100ANDRO|100MEDIA)\//i.test(p);
+
+async function startLook(ref) {
+  const L = S.look;
+  L.open = true; L.ref = ref; L.status = 'running'; L.results = []; L.sel.clear(); L.progress = { done: 0, total: 0, phase: 'list' };
+  lookCancelled = false;
+  if (V.open) closeViewer();
+  render(); $('#view').scrollTop = 0;
+  const rp = await lookPrint(ref.path);
+  if (!rp) { L.status = 'error'; render(); return; }
+  L.refAr = rp.ar;
+  render();
+  const roots = L.roots || S.roots.map(r => r.path);
+  const all = await scanAllFiles({ roots, hidden: false }, p => {
+    L.progress = { done: 0, total: 0, phase: 'list', files: p.files };
+    drawLookProgress();
+  }, () => lookCancelled);
+  if (!all.ok) { L.status = 'done'; render(); return; }
+  const cands = all.files.filter(f => LOOK_EXT.includes(extOf(f.name)) && f.path !== ref.path && (L.scope === 'all' || !isCameraPath(f.path)));
+  L.progress = { done: 0, total: cands.length, phase: 'compare' };
+  let i = 0, last = 0;
+  const found = [];
+  async function worker() {
+    while (i < cands.length && !lookCancelled) {
+      const f = cands[i++];
+      const s = lookScore(rp, await lookPrint(f.path));
+      L.progress.done++;
+      if (s >= LOOK.wide) { found.push(Object.assign({}, f, { score: s })); }
+      const now = Date.now();
+      if (now - last > 400) { last = now; L.results = found.slice(); drawLookProgress(); }
+    }
+  }
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  L.results = found;
+  L.status = 'done';
+  render();
+  toast(`${fmtNum(lookList().length)} benzer ekran bulundu`);
+}
+
+function lookList() {
+  const L = S.look, min = LOOK[L.level] || LOOK.normal;
+  const list = (L.results || []).filter(f => f.score >= min);
+  list.sort(L.sort === 'date' ? (a, b) => b.modified - a.modified : (a, b) => b.score - a.score || b.modified - a.modified);
+  return [Object.assign({ score: 1, isRef: true }, L.ref)].concat(list.filter(f => f.path !== L.ref.path));
+}
+
+function drawLookProgress() {
+  if (!S.look.open || S.tab !== S.look.tab) return;
+  const el = $('#lookProg');
+  if (el) el.outerHTML = lookProgressHtml();
+  const g = $('#lookItems');
+  if (g && S.look.status === 'running') g.innerHTML = lookList().map((f, i) => lookTile(f, i)).join('');
+}
+
+function lookProgressHtml() {
+  const L = S.look, p = L.progress || {};
+  if (L.status !== 'running') return '<div id="lookProg"></div>';
+  const pct = p.total ? Math.round(p.done / p.total * 100) : 0;
+  const txt = p.phase === 'list' ? `Resimler listeleniyor… ${fmtNum(p.files || 0)} dosya` : `${fmtNum(p.done)} / ${fmtNum(p.total)} resim karşılaştırıldı`;
+  return `<div id="lookProg" class="card" style="padding:12px 14px">
+    <div class="row small"><span class="grow">${txt}</span><b>${p.phase === 'list' ? '' : pct + '%'}</b></div>
+    <div class="bar" style="margin:8px 0 10px"><div style="width:${pct}%"></div></div>
+    <button class="btn danger block" data-act="lookCancel">${ic('x')} Durdur</button></div>`;
+}
+
+function lookGridStyle() {
+  const ar = Math.max(0.45, Math.min(2.4, S.look.refAr || 1));
+  return `grid-template-columns:repeat(auto-fill,minmax(${ar > 1.2 ? 170 : 105}px,1fr));--tile-ar:${ar.toFixed(3)}`;
+}
+
+function lookTile(f, i) {
+  const sel = S.look.sel.has(f.path);
+  return `<div class="tile ${sel ? 'sel' : ''}" data-act="lookView" data-i="${i}">
+    <img loading="lazy" src="/__thumb?p=${encodeURIComponent(f.path)}" onerror="this.remove()">
+    <span class="tile-ic">${ic('image')}</span>
+    <span class="tile-size">${f.isRef ? 'örnek' : '%' + Math.round(f.score * 100)}</span>
+    <span class="chk tile-chk" data-act="lookTog" data-i="${i}">${ic('check')}</span></div>`;
+}
+
+function lookView() {
+  const L = S.look;
+  const back = `<div class="row" style="margin-bottom:10px"><button class="chip" data-act="lookClose">${ic('left')}Geri</button>
+    <div class="grow" style="text-align:right"><b>Benzer ekranlar</b><div class="small muted ell">${esc(L.ref.name)}</div></div></div>`;
+  if (L.status === 'error') return back + `<div class="card"><p>Bu resim okunamadı. Fotoğraf ya da ekran görüntüsü (JPG, PNG) seçin.</p></div>`;
+  const list = lookList();
+  const size = list.reduce((t, f) => t + (f.size || 0), 0);
+  const lv = (k, l) => `<button class="chip ${(L.level || 'normal') === k ? 'on' : ''}" data-act="lookLevel" data-v="${k}">${l}</button>`;
+  const sc = (k, l) => `<button class="chip ${(L.scope || 'shots') === k ? 'on' : ''}" data-act="lookScope" data-v="${k}">${l}</button>`;
+  const so = (k, l) => `<button class="chip ${(L.sort || 'score') === k ? 'on' : ''}" data-act="lookSort" data-v="${k}">${l}</button>`;
+  return back + `<div class="card" style="padding:12px">
+      <div class="row"><div class="thumb">${`<img src="/__thumb?p=${encodeURIComponent(L.ref.path)}">`}</div>
+      <div class="grow small">Bu ekranın düzenine (üst çubuk, logo, renkler) benzeyen görüntüler aranıyor. Aynı uygulamanın farklı sayfaları da bulunur.</div></div>
+      <div class="label">Benzerlik</div><div class="chips">${lv('strict', 'Sıkı')}${lv('normal', 'Normal')}${lv('wide', 'Geniş')}</div>
+      <div class="label">Nerede</div><div class="chips">${sc('shots', 'Kamera fotoğrafları hariç')}${sc('all', 'Tüm resimler')}</div>
+    </div>
+    ${lookProgressHtml()}
+    <div class="row" style="margin:4px 0 10px"><div class="grow"><b>${fmtNum(list.length)} görüntü</b> <span class="small muted">· ${fmtSize(size)}</span></div>${so('score', 'Benzerlik')}${so('date', 'Tarih')}</div>
+    ${list.length > 1 && L.status === 'done' ? `<div class="row" style="margin:-2px 0 10px"><button class="btn grow ${list.every(f => L.sel.has(f.path)) ? '' : 'primary'}" data-act="lookSelAll">${ic('check')}${list.every(f => L.sel.has(f.path)) ? 'Seçimi kaldır' : `Tümünü seç (${fmtNum(list.length)})`}</button></div>` : ''}
+    <div id="lookItems" class="tgrid" style="${lookGridStyle()}">${list.map((f, i) => lookTile(f, i)).join('')}</div>
+    ${L.status === 'done' && list.length <= 1 ? `<div class="empty">${ic('search')}<div>Benzer ekran bulunamadı. Benzerliği “Geniş” yapmayı ya da “Tüm resimler”i seçmeyi deneyin.</div></div>` : ''}
+    ${L.status === 'done' && list.length > 1 ? `<div class="small muted" style="margin:10px 2px">Hepsini tek klasörde toplamak için: Tümünü seç → Taşı.</div>` : ''}`;
 }
 
 // ------------------------------------------------------------------ empty folders
@@ -1926,6 +2137,7 @@ function renderViewer() {
   } else {
     actions += `<button class="vbtn bad" data-act="vwTrash">${ic('trash')}<span>Sil</span></button>`;
   }
+  if (catOf(f.name) === 'image' && V.ctx.type !== 'trash' && LOOK_EXT.includes(extOf(f.name))) actions = `<button class="vbtn" data-act="vwLook">${ic('search')}<span>Benzerleri</span></button>` + actions;
   const where = V.ctx.type === 'trash' ? 'Asıl konum: ' + rootLabel(dirOf(f.original)) : rootLabel(dirOf(f.path));
   const mark = V.ctx.type === 'dups' ? (S.scan.sel.has(f.path) ? '<span class="badge del">silinecek</span>' : '<span class="badge">korunacak</span>') : '';
   $('#viewer').innerHTML = `<div class="vw">
