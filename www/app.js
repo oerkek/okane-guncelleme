@@ -1811,11 +1811,29 @@ function lookImage(path) {
   });
 }
 
+/** Reads an image small, through the web engine. Returns {img} | {timeout:true} | null. */
+async function lookDecode(f) {
+  if (!canStream() || !window.createImageBitmap) { const im = await lookImage(f.path); return im ? { img: im } : null; }
+  if (f.size && f.size > 25 * 1024 * 1024) return null;
+  const ctl = new AbortController();
+  let timedOut = false;
+  const t = setTimeout(() => { timedOut = true; ctl.abort(); }, 8000);
+  try {
+    const r = await fetch(fileUrl(f.path), { signal: ctl.signal });
+    if (!r.ok) return null;
+    const blob = await r.blob();
+    const bmp = await createImageBitmap(blob, { resizeWidth: 256, resizeQuality: 'low' });
+    return { img: bmp };
+  } catch (e) {
+    return timedOut ? { timeout: true } : null;
+  } finally { clearTimeout(t); }
+}
+
 function lookGrid(im, box, cols, rows) {
   const c = document.createElement('canvas');
   c.width = cols * 4; c.height = rows * 4;
   const g = c.getContext('2d', { willReadFrequently: true });
-  const w = im.naturalWidth, h = im.naturalHeight;
+  const w = im.naturalWidth || im.width, h = im.naturalHeight || im.height;
   g.drawImage(im, box[0] * w, box[1] * h, (box[2] - box[0]) * w, (box[3] - box[1]) * h, 0, 0, c.width, c.height);
   const d = g.getImageData(0, 0, c.width, c.height).data;
   const mean = [], std = [];
@@ -1832,14 +1850,19 @@ function lookGrid(im, box, cols, rows) {
   return { mean, std };
 }
 
-async function lookPrint(path) {
-  const im = await lookImage(path);
-  if (!im || !im.naturalWidth) return null;
-  const ar = im.naturalWidth / im.naturalHeight;
+async function lookPrint(f) {
+  if (typeof f === 'string') f = { path: f };
+  const d = await lookDecode(f);
+  if (!d || d.timeout) return d;
+  const im = d.img;
+  const iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height;
+  if (!iw || !ih) return null;
+  const ar = iw / ih;
   const top = ar > 1 ? 0 : 0.035, band = ar > 1 ? 0.16 : 0.10;
   try {
     return { ar, head: lookGrid(im, [0, top, 1, top + band], 48, 4), whole: lookGrid(im, [0, 0, 1, 1], Math.max(6, Math.min(32, Math.round(12 * ar))), 12) };
   } catch (e) { return null; }
+  finally { if (im.close) im.close(); }
 }
 
 function lookPart(r, c) {
@@ -1857,7 +1880,7 @@ function lookPart(r, c) {
 }
 
 function lookScore(r, c) {
-  if (!r || !c || Math.abs(c.ar - r.ar) / r.ar > 0.03) return 0;
+  if (!r || !c || c.timeout || Math.abs(c.ar - r.ar) / r.ar > 0.03) return 0;
   return 0.7 * lookPart(r.head, c.head) + 0.3 * lookPart(r.whole, c.whole);
 }
 
@@ -1866,12 +1889,12 @@ const isCameraPath = p => /\/DCIM\/(Camera|100ANDRO|100MEDIA)\//i.test(p);
 
 async function startLook(ref) {
   const L = S.look;
-  L.open = true; L.ref = ref; L.status = 'running'; L.results = []; L.sel.clear(); L.progress = { done: 0, total: 0, phase: 'list' };
+  L.open = true; L.ref = ref; L.status = 'running'; L.results = []; L.sel.clear(); L.skipped = []; L.stalled = null; L.progress = { done: 0, total: 0, phase: 'list' };
   lookCancelled = false;
   if (V.open) closeViewer();
   render(); $('#view').scrollTop = 0;
-  const rp = await lookPrint(ref.path);
-  if (!rp) { L.status = 'error'; render(); return; }
+  const rp = await lookPrint(ref);
+  if (!rp || rp.timeout) { L.status = 'error'; render(); return; }
   L.refAr = rp.ar;
   render();
   const roots = L.roots || S.roots.map(r => r.path);
@@ -1880,14 +1903,22 @@ async function startLook(ref) {
     drawLookProgress();
   }, () => lookCancelled);
   if (!all.ok) { L.status = 'done'; render(); return; }
+  lookCancelled = false;
   const cands = all.files.filter(f => LOOK_EXT.includes(extOf(f.name)) && f.path !== ref.path && (L.scope === 'all' || !isCameraPath(f.path)));
   L.progress = { done: 0, total: cands.length, phase: 'compare' };
-  let i = 0, last = 0;
+  L.skipped = [];
+  let i = 0, last = 0, slowRun = 0;
   const found = [];
   async function worker() {
     while (i < cands.length && !lookCancelled) {
       const f = cands[i++];
-      const s = lookScore(rp, await lookPrint(f.path));
+      const fp = await lookPrint(f);
+      if (fp && fp.timeout) {
+        L.skipped.push(f.path);
+        slowRun++;
+        if (slowRun >= 12) { L.stalled = f.path; lookCancelled = true; }
+      } else slowRun = 0;
+      const s = lookScore(rp, fp);
       L.progress.done++;
       if (s >= LOOK.wide) { found.push(Object.assign({}, f, { score: s })); }
       const now = Date.now();
@@ -1920,7 +1951,8 @@ function lookProgressHtml() {
   const L = S.look, p = L.progress || {};
   if (L.status !== 'running') return '<div id="lookProg"></div>';
   const pct = p.total ? Math.round(p.done / p.total * 100) : 0;
-  const txt = p.phase === 'list' ? `Resimler listeleniyor… ${fmtNum(p.files || 0)} dosya` : `${fmtNum(p.done)} / ${fmtNum(p.total)} resim karşılaştırıldı`;
+  const sk = L.skipped && L.skipped.length ? ` · ${fmtNum(L.skipped.length)} atlandı` : '';
+  const txt = p.phase === 'list' ? `Resimler listeleniyor… ${fmtNum(p.files || 0)} dosya` : `${fmtNum(p.done)} / ${fmtNum(p.total)} resim karşılaştırıldı${sk}`;
   return `<div id="lookProg" class="card" style="padding:12px 14px">
     <div class="row small"><span class="grow">${txt}</span><b>${p.phase === 'list' ? '' : pct + '%'}</b></div>
     <div class="bar" style="margin:8px 0 10px"><div style="width:${pct}%"></div></div>
@@ -1962,7 +1994,9 @@ function lookView() {
     ${list.length > 1 && L.status === 'done' ? `<div class="row" style="margin:-2px 0 10px"><button class="btn grow ${list.every(f => L.sel.has(f.path)) ? '' : 'primary'}" data-act="lookSelAll">${ic('check')}${list.every(f => L.sel.has(f.path)) ? 'Seçimi kaldır' : `Tümünü seç (${fmtNum(list.length)})`}</button></div>` : ''}
     <div id="lookItems" class="tgrid" style="${lookGridStyle()}">${list.map((f, i) => lookTile(f, i)).join('')}</div>
     ${L.status === 'done' && list.length <= 1 ? `<div class="empty">${ic('search')}<div>Benzer ekran bulunamadı. Benzerliği “Geniş” yapmayı ya da “Tüm resimler”i seçmeyi deneyin.</div></div>` : ''}
-    ${L.status === 'done' && list.length > 1 ? `<div class="small muted" style="margin:10px 2px">Hepsini tek klasörde toplamak için: Tümünü seç → Taşı.</div>` : ''}`;
+    ${L.status === 'done' && list.length > 1 ? `<div class="small muted" style="margin:10px 2px">Hepsini tek klasörde toplamak için: Tümünü seç → Taşı.</div>` : ''}
+    ${L.stalled ? `<div class="note bad">Telefon resimleri okumayı durdurdu, arama bu noktada kesildi: ${esc(rootLabel(L.stalled))}. Bulunanlar yukarıda.</div>` : ''}
+    ${L.status === 'done' && L.skipped && L.skipped.length ? `<div class="note">${fmtNum(L.skipped.length)} resim çok yavaş açıldığı için atlandı:\n${L.skipped.slice(0, 8).map(p => '• ' + esc(rootLabel(p))).join('\n')}${L.skipped.length > 8 ? '\n…' : ''}</div>` : ''}`;
 }
 
 // ------------------------------------------------------------------ empty folders

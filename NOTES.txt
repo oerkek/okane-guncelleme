@@ -1,1 +1,1 @@
-Düzeltme: Yeni arayüz indirildiği halde ekranda eski sürüm açıksa artık üstte "Yeni arayüz hazır - Yenile" uyarısı çıkar. Ayarlar ekranı çalışan sürümü doğru gösterir.
+Düzeltme: Benzer ekran araması takılmıyor. Resimler daha dayanıklı bir yolla okunuyor; açılmayan ya da çok yavaş açılan dosyalar 8 saniye sonra atlanıyor ve sonunda listeleniyor.
